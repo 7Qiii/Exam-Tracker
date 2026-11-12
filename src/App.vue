@@ -413,7 +413,7 @@ async function loadArchive() {
 
 watch(
   () => loadFailed.value || (store.isReady && router.currentRoute.value !== START_LOCATION),
-  () => document.dispatchEvent(new Event("score-record:launch-ready")),
+  () => document.dispatchEvent(new CustomEvent("score-record:launch-ready", { detail: { failed: loadFailed.value } })),
   { once: true, flush: "post" }
 );
 

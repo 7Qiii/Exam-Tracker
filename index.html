@@ -41,50 +41,123 @@
     </script>
     <style>
       #app-launch { display: none; }
+      :root[data-launching], :root[data-launching] body { overflow: hidden; overscroll-behavior: none; }
 
       :root[data-standalone] #app-launch {
         position: fixed;
         inset: 0;
         z-index: 10000;
         display: grid;
+        grid-template-rows: 1fr auto;
         place-items: center;
-        pointer-events: none;
-        background: #dfe7f0;
+        box-sizing: border-box;
+        overflow: auto;
+        padding: max(32px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) max(28px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left));
+        background-color: #dfe7f0;
+        background-image: radial-gradient(ellipse at 50% 35%, #f3f1ff 0%, transparent 62%);
         color: #253451;
-        transition: opacity 220ms ease-out;
+        font-family: system-ui, -apple-system, "PingFang SC", sans-serif;
+        text-align: center;
+        transition: opacity 320ms ease-out;
+        outline: none;
       }
 
       :root[data-theme="dark"] #app-launch {
-        background: #0f141b;
+        background-color: #0f141b;
+        background-image: radial-gradient(ellipse at 50% 35%, #24243d 0%, transparent 62%);
         color: #e8edfa;
       }
 
       #app-launch.is-leaving { opacity: 0; }
+      #app-launch [hidden] { display: none !important; }
+      #app-launch p, #app-launch h1, #app-launch blockquote { margin: 0; }
 
       #app-launch .launch-brand {
         display: grid;
         justify-items: center;
-        gap: 16px;
-        font: 600 1.25rem/1.2 system-ui, sans-serif;
-        animation: launch-brand-in 360ms cubic-bezier(.2, .7, .25, 1) both;
+        gap: 18px;
+        width: min(100%, 520px);
+        padding: 28px 0;
+        animation: launch-brand-in 800ms cubic-bezier(.2, .7, .25, 1) both;
       }
 
       #app-launch .launch-icon {
-        width: 80px;
-        height: 80px;
-        border-radius: 18px;
+        display: block;
+        width: 88px;
+        height: 88px;
+        border-radius: 22px;
         background: #ccd8ff url("/icon.svg") center / contain no-repeat;
-        box-shadow: 0 12px 32px rgb(51 61 117 / .2);
+        box-shadow: 0 16px 44px rgb(51 61 117 / .18);
+      }
+
+      #app-launch .launch-eyebrow {
+        font-size: 11px;
+        font-weight: 650;
+        letter-spacing: .22em;
+        opacity: .65;
+      }
+
+      #app-launch h1 { font-size: clamp(28px, 5vw, 42px); line-height: 1.2; letter-spacing: -.035em; font-weight: 750; }
+      #app-launch .launch-subtitle { font-size: clamp(14px, 2.3vw, 17px); line-height: 1.8; opacity: .85; }
+      #app-launch .launch-features { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+      #app-launch .launch-features span { padding: 7px 12px; border: 1px solid rgb(80 95 145 / .18); border-radius: 99px; font-size: 12px; }
+      :root[data-theme="dark"] #app-launch .launch-features span { border-color: rgb(183 192 237 / .23); }
+
+      #app-launch .launch-chart {
+        display: flex;
+        align-items: end;
+        justify-content: center;
+        gap: 9px;
+        height: 62px;
+        width: 130px;
+        padding-bottom: 10px;
+        margin-top: 8px;
+        border-bottom: 1px solid rgb(117 117 193 / .2);
+      }
+
+      #app-launch .launch-chart i {
+        display: block;
+        width: 18px;
+        height: var(--bar-height);
+        border-radius: 6px 6px 3px 3px;
+        background: linear-gradient(#9a89ea, #5369d6);
+        transform-origin: bottom;
+        animation: launch-bar-in 900ms cubic-bezier(.2, .7, .25, 1) var(--bar-delay) both;
+      }
+
+      #app-launch .launch-signature { max-width: 100%; font-size: clamp(16px, 2.5vw, 20px); line-height: 1.8; font-weight: 550; overflow-wrap: anywhere; }
+      #app-launch .launch-footer { display: grid; justify-items: center; gap: 12px; width: min(100%, 520px); padding-top: 20px; }
+      #app-launch .launch-status { display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 13px; line-height: 1.7; }
+      #app-launch .launch-status::before { content: ""; width: 6px; height: 6px; flex-shrink: 0; border-radius: 50%; background: currentColor; animation: launch-pulse 1400ms ease-in-out infinite; }
+      #app-launch[data-ready] .launch-status::before, #app-launch[data-slow] .launch-status::before { animation: none; }
+      #app-launch .launch-date { font-size: 12px; opacity: .6; line-height: 1.6; }
+      #app-launch button { min-height: 44px; padding: 10px 24px; border: 1px solid rgb(95 107 169 / .35); border-radius: 12px; background: rgb(255 255 255 / .35); color: inherit; font: 600 14px/1.4 system-ui, sans-serif; cursor: pointer; }
+      :root[data-theme="dark"] #app-launch button { background: rgb(255 255 255 / .07); border-color: rgb(183 192 237 / .35); }
+      #app-launch button:focus-visible { outline: 3px solid #8581e8; outline-offset: 4px; }
+
+      @media (max-height: 620px) {
+        #app-launch .launch-brand { gap: 10px; padding: 8px 0; }
+        #app-launch .launch-icon { width: 56px; height: 56px; border-radius: 14px; }
+        #app-launch .launch-chart { display: none; }
+        #app-launch .launch-footer { padding-top: 12px; gap: 8px; }
+      }
+
+      @media (max-height: 480px) and (min-width: 540px) {
+        :root[data-standalone] #app-launch { grid-template-columns: minmax(0, 1.5fr) minmax(160px, 1fr); grid-template-rows: 1fr; gap: 20px; }
+        #app-launch .launch-brand { gap: 8px; padding: 0; }
+        #app-launch .launch-footer { padding-top: 0; }
       }
 
       @keyframes launch-brand-in {
-        from { opacity: .2; transform: translateY(8px) scale(.94); }
+        from { opacity: .25; transform: translateY(12px) scale(.97); }
         to { opacity: 1; transform: translateY(0) scale(1); }
       }
+      @keyframes launch-bar-in { from { opacity: 0; transform: scaleY(.12); } to { opacity: 1; transform: scaleY(1); } }
+      @keyframes launch-pulse { 50% { opacity: .25; } }
 
       @media (prefers-reduced-motion: reduce) {
         :root[data-standalone] #app-launch { transition: none; }
-        #app-launch .launch-brand { animation: none; }
+        #app-launch .launch-brand, #app-launch .launch-chart i, #app-launch .launch-status::before { animation: none; }
       }
     </style>
     <!-- 用 default 而不是 black-translucent。
@@ -172,14 +245,30 @@
     <link rel="apple-touch-startup-image" href="/splash/dark/2266x1488.png" media="(prefers-color-scheme: dark) and (device-width: 744px) and (device-height: 1133px) and (-webkit-device-pixel-ratio: 2) and (orientation: landscape)" />
   </head>
   <body>
-    <div id="app-launch" aria-hidden="true">
+    <section id="app-launch" role="dialog" aria-modal="true" aria-labelledby="launch-title" aria-describedby="launch-subtitle" tabindex="-1">
       <div class="launch-brand">
-        <span class="launch-icon"></span>
-        <span>Score Record</span>
+        <p class="launch-eyebrow">YOUR STUDY SPACE</p>
+        <span class="launch-icon" aria-hidden="true"></span>
+        <h1 id="launch-title">Score Record</h1>
+        <p id="launch-subtitle" class="launch-subtitle">把每一次练习，变成看得见的进步。</p>
+        <div class="launch-features"><span>成绩追踪</span><span>错题整理</span><span>学习复盘</span></div>
+        <div class="launch-chart" aria-hidden="true">
+          <i style="--bar-height: 20px; --bar-delay: 200ms"></i>
+          <i style="--bar-height: 32px; --bar-delay: 340ms"></i>
+          <i style="--bar-height: 44px; --bar-delay: 480ms"></i>
+          <i style="--bar-height: 58px; --bar-delay: 620ms"></i>
+        </div>
+        <blockquote id="launch-signature" class="launch-signature">稳住节奏，今天继续推进</blockquote>
       </div>
-    </div>
+      <div class="launch-footer">
+        <p id="launch-status" class="launch-status" role="status" aria-live="polite">正在打开学习空间…</p>
+        <button id="launch-enter" type="button" hidden>进入学习</button>
+        <button id="launch-retry" type="button" hidden>重新加载</button>
+        <p id="launch-date" class="launch-date"></p>
+      </div>
+    </section>
     <div id="app"></div>
-    <script>
+    <script id="app-launch-controller">
       (function () {
         var launch = document.getElementById("app-launch");
         if (!document.documentElement.hasAttribute("data-standalone")) {
@@ -188,26 +277,72 @@
         }
 
         var reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+        var app = document.getElementById("app");
+        var status = document.getElementById("launch-status");
+        var enter = document.getElementById("launch-enter");
+        var retry = document.getElementById("launch-retry");
+        var wasInert = app.inert;
+        var leaving = false;
         var startedAt = performance.now();
-        var deadline = window.setTimeout(dismiss, 1600);
+        var finishTimer;
+        // 留出读完文案的时间；慢加载时保留画面并提供重试，而不是撤成空白页。
+        var minimumDuration = 2600;
+        var deadline = window.setTimeout(showSlowState, 8000);
+        document.documentElement.setAttribute("data-launching", "");
+        app.inert = true;
+        app.setAttribute("aria-busy", "true");
+        launch.focus({ preventScroll: true });
+
+        try {
+          var signature = localStorage.getItem("exam-tracker-signature");
+          if (signature?.trim()) document.getElementById("launch-signature").textContent = signature.trim().slice(0, 64);
+        } catch (error) { /* 无存储权限时使用默认签名 */ }
+        document.getElementById("launch-date").textContent = new Date().toLocaleDateString("zh-CN", { month: "long", day: "numeric", weekday: "long" });
+
+        function removeLaunch() {
+          var restoreFocus = launch.contains(document.activeElement);
+          app.inert = wasInert;
+          app.removeAttribute("aria-busy");
+          document.documentElement.removeAttribute("data-launching");
+          launch.remove();
+          if (restoreFocus) document.querySelector("#app main")?.focus({ preventScroll: true });
+        }
 
         function dismiss() {
+          if (leaving) return;
+          leaving = true;
+          window.clearTimeout(deadline);
+          window.clearTimeout(finishTimer);
           document.removeEventListener("score-record:launch-ready", onReady);
           if (reducedMotion?.matches) {
-            launch.remove();
+            removeLaunch();
             return;
           }
           launch.classList.add("is-leaving");
-          window.setTimeout(function () { launch.remove(); }, 240);
+          window.setTimeout(removeLaunch, 340);
         }
 
-        function onReady() {
+        function showSlowState() {
+          launch.setAttribute("data-slow", "");
+          status.textContent = navigator.onLine === false
+            ? "当前离线，页面尚未准备好。请联网后重试。"
+            : "加载时间较长，可以重新加载后再试。";
+          retry.hidden = false;
+        }
+
+        function onReady(event) {
           window.clearTimeout(deadline);
-          // 首页准备好时仍给入场动画留出完整的播放时间。
-          var delay = reducedMotion?.matches ? 0 : Math.max(0, 440 - (performance.now() - startedAt));
-          window.setTimeout(dismiss, delay);
+          launch.removeAttribute("data-slow");
+          launch.setAttribute("data-ready", "");
+          retry.hidden = true;
+          enter.hidden = false;
+          status.textContent = event.detail?.failed ? "档案读取遇到问题，正在打开恢复页面。" : "准备好了，开始今天的学习。";
+          var delay = Math.max(0, minimumDuration - (performance.now() - startedAt));
+          finishTimer = window.setTimeout(dismiss, delay);
         }
 
+        enter.addEventListener("click", dismiss);
+        retry.addEventListener("click", function () { window.location.reload(); });
         document.addEventListener("score-record:launch-ready", onReady, { once: true });
       })();
     </script>

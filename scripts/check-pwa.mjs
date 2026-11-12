@@ -23,7 +23,7 @@
  *      两边一致地漏掉 iPad 时它们照样全绿 —— 自洽的清单证明不了清单完整，
  *      所以这里点名要求 iPad 机型。上一版就是这么漏的。
  *   9. iOS 安装引导只在 iPhone Safari 上出现，关掉后刷新也不再出现
- *  10. iPad 独立窗口的入场动画、首屏交接、离线启动及失败时的退出
+ *  10. iPad 独立窗口的入场内容、阅读时长、首屏交接、离线启动及失败重试
  *
  * 用法：node scripts/check-pwa.mjs
  */
@@ -31,11 +31,8 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { extname, join, normalize } from "node:path";
-import { createRequire } from "node:module";
 import { listenSafePort } from "./lib/safe-listen.mjs";
-
-const WORKSPACE = "C:/Users/Administrator/.workbuddy-ai/binaries/node/workspace";
-const chromium = createRequire(`${WORKSPACE}/package.json`)("playwright-core").chromium;
+import { chromium, findBrowser } from "./lib/browser.mjs";
 
 const ROOT = process.cwd();
 const DIST = join(ROOT, "dist");
@@ -67,7 +64,7 @@ const server = createServer(async (req, res) => {
 await listenSafePort(server);
 const base = `http://127.0.0.1:${server.address().port}`;
 
-const browser = await chromium.launch({ channel: "chrome" });
+const browser = await chromium.launch({ executablePath: findBrowser() });
 const page = await browser.newPage();
 
 const consoleErrors = [];
@@ -386,6 +383,7 @@ async function ipadLaunchPage({ landscape = false, reducedMotion = "no-preferenc
   });
   const page = await context.newPage();
   await page.addInitScript((useDisplayMode) => {
+    localStorage.setItem("exam-tracker-signature", "今天也要认真复盘");
     if (useDisplayMode) {
       const matchMedia = window.matchMedia.bind(window);
       window.matchMedia = (query) => matchMedia(query === "(display-mode: standalone)" ? "(min-width: 0px)" : query);
@@ -413,10 +411,16 @@ await ipad.page.goto(base, { waitUntil: "commit" });
 await ipad.launch.waitFor({ state: "visible", timeout: 1500 });
 await ipad.page.waitForFunction(() => window.launchAnimated, undefined, { timeout: 1500 });
 check(!(await ipad.page.locator("#app[data-v-app]").count()), "iPad 竖屏在 Vue 下载完之前就能播放动画");
+check((await ipad.launch.textContent()).includes("把每一次练习，变成看得见的进步。"), "启动画面包含学习主题文案");
+check(await ipad.page.locator("#launch-signature").textContent() === "今天也要认真复盘", "启动画面读取用户的个性签名");
+check(await ipad.page.locator("#app").evaluate((el) => el.inert), "启动时背景页面不可交互");
+check(await ipad.page.evaluate(() => getComputedStyle(document.documentElement).overflow === "hidden"), "启动时锁住背景滚动");
 releaseEntry();
 await ipad.page.unrouteAll({ behavior: "wait" });
 await ipad.launch.waitFor({ state: "detached", timeout: 3500 });
 check(await ipad.page.evaluate(() => window.launchReadyWithDashboard), "档案与首页已渲染，再退出启动画面");
+check(await ipad.page.locator("#app").evaluate((el) => !el.inert), "启动结束恢复页面交互");
+check(await ipad.page.evaluate(() => !document.documentElement.hasAttribute("data-launching")), "启动结束恢复页面滚动");
 
 await ipad.page.waitForFunction(() => !!navigator.serviceWorker.controller, undefined, { timeout: 8000 });
 await ipad.page.reload({ waitUntil: "load" });
@@ -438,8 +442,14 @@ const reducedStyles = await reduced.launch.evaluate((el) => ({
 }));
 check(reducedStyles.background === "rgb(15, 20, 27)" && reducedStyles.transition === "none" && reducedStyles.animation === "none",
   "横屏深色、减少动态效果时显示静态品牌画面", JSON.stringify(reducedStyles));
-await reduced.launch.waitFor({ state: "detached", timeout: 3500 });
-check(!(await reduced.page.locator("#app[data-v-app]").count()), "应用入口加载失败时启动画面也会自动退出");
+await reduced.page.locator("#launch-retry").waitFor({ state: "visible", timeout: 9000 });
+check(await reduced.launch.isVisible() && !(await reduced.page.locator("#app[data-v-app]").count()), "应用入口加载失败时保留启动内容，避免空白页");
+check((await reduced.page.locator("#launch-status").textContent()).includes("加载时间较长"), "加载失败后提供说明和重新加载按钮");
+await reduced.page.unrouteAll();
+await reduced.page.locator("#launch-retry").click();
+await reduced.page.locator(".dashboard-page").waitFor({ timeout: 5000 });
+await reduced.launch.waitFor({ state: "detached", timeout: 4000 });
+check(await reduced.page.evaluate(() => window.launchReadyWithDashboard), "重新加载后能恢复进入首页");
 await reduced.context.close();
 
 console.log("\nService Worker");
