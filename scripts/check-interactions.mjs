@@ -14,14 +14,12 @@
  *
  * 用法：node scripts/check-interactions.mjs
  */
-import { createRequire } from "node:module";
+import { chromium, findBrowser } from "./lib/browser.mjs";
 import { readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { extname, join, normalize } from "node:path";
 import { listenSafe } from "./lib/safe-listen.mjs";
 
-const WORKSPACE = "C:/Users/Administrator/.workbuddy-ai/binaries/node/workspace";
-const chromium = createRequire(`${WORKSPACE}/package.json`)("playwright-core").chromium;
 
 const ROOT = process.cwd();
 const DIST = join(ROOT, "dist");
@@ -49,7 +47,7 @@ const { server, port } = await listenSafe(async (req, res) => {
 });
 const base = `http://127.0.0.1:${port}`;
 
-const browser = await chromium.launch({ channel: "chrome" });
+const browser = await chromium.launch({ executablePath: findBrowser(), headless: true });
 
 let problems = 0;
 function check(ok, okMessage, failMessage) {

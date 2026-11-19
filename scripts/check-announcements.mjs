@@ -20,40 +20,10 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { extname, join, normalize } from "node:path";
-import { createRequire } from "node:module";
+import { chromium, findBrowser } from "./lib/browser.mjs";
 import { listenSafePort } from "./lib/safe-listen.mjs";
 
-const WORKSPACE = "C:/Users/Administrator/.workbuddy-ai/binaries/node/workspace";
-
-function loadChromium() {
-  const candidates = [
-    () => createRequire(`${WORKSPACE}/package.json`)("playwright-core"),
-    () => createRequire(import.meta.url)("playwright-core")
-  ];
-  for (const load of candidates) {
-    try {
-      return load().chromium;
-    } catch {
-      /* 试下一个 */
-    }
-  }
-  throw new Error(`没有找到 playwright-core，请先在 ${WORKSPACE} 里执行 npm install playwright-core`);
-}
-
-const chromium = loadChromium();
 const DIST = join(process.cwd(), "dist");
-
-const BROWSER_CANDIDATES = [
-  "C:/Program Files/Google/Chrome/Application/chrome.exe",
-  "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
-  "C:/Program Files/Microsoft/Edge/Application/msedge.exe"
-];
-
-function findBrowser() {
-  const found = BROWSER_CANDIDATES.find((path) => existsSync(path));
-  if (!found) throw new Error("没有找到 Chrome / Edge");
-  return found;
-}
 
 const MIME = {
   ".html": "text/html; charset=utf-8",

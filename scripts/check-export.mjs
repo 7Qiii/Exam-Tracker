@@ -17,28 +17,13 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { extname, join, normalize } from "node:path";
-import { createRequire } from "node:module";
+import { chromium, findBrowser } from "./lib/browser.mjs";
 import { listenSafePort } from "./lib/safe-listen.mjs";
 
-// playwright-core 装在托管工作区里（不污染项目依赖），ESM 不认 NODE_PATH
-const WORKSPACE = "C:/Users/Administrator/.workbuddy-ai/binaries/node/workspace";
-const chromium = createRequire(`${WORKSPACE}/package.json`)("playwright-core").chromium;
 // exceljs 是项目自己的依赖，直接拿来解析导出的文件
-const ExcelJS = createRequire(join(process.cwd(), "package.json"))("exceljs");
+import ExcelJS from "exceljs";
 
 const DIST = join(process.cwd(), "dist");
-const BROWSER_CANDIDATES = [
-  "C:/Program Files/Google/Chrome/Application/chrome.exe",
-  "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
-  "C:/Program Files/Microsoft/Edge/Application/msedge.exe"
-];
-
-function findBrowser() {
-  const found = BROWSER_CANDIDATES.find((path) => existsSync(path));
-  if (!found) throw new Error("没有找到 Chrome / Edge");
-  return found;
-}
-
 const MIME = {
   ".html": "text/html",
   ".js": "text/javascript",

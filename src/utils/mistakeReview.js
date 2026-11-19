@@ -1,0 +1,54 @@
+import { localDateKey } from "./dateRange.js";
+
+export const REVIEW_HISTORY_LIMIT = 50;
+
+export function reviewDateKey(value) {
+  if (typeof value !== "string") return "";
+  const day = value.slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || localDateKey(day) !== day) return "";
+  if (value === day) return day;
+  // 旧备份可能保存了带时区的完整时间。按设备日历展示，与当时的详情页一致。
+  return /^T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value.slice(10)) ? localDateKey(value) : "";
+}
+
+export function isReviewDue(item, today) {
+  const date = reviewDateKey(item.nextReviewAt);
+  return Boolean(date && date <= today);
+}
+
+export function nextReviewDate(choice, existing, today) {
+  if (choice === "keep") return reviewDateKey(existing);
+  if (choice === "none") return "";
+  if (!["1", "3", "7"].includes(choice)) throw new Error("请选择下次复习时间。");
+  const day = new Date(`${today}T12:00:00`);
+  day.setDate(day.getDate() + Number(choice));
+  return localDateKey(day);
+}
+
+export function validReviewEntry(entry) {
+  return entry && typeof entry.status === "string" && entry.status.length > 0 && entry.status.length <= 64 &&
+    typeof entry.at === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(entry.at) &&
+    Number.isFinite(Date.parse(entry.at));
+}
+
+export function mergeReviewHistory(...histories) {
+  const entries = new Map();
+  for (const history of histories) {
+    for (const entry of history || []) {
+      if (!validReviewEntry(entry)) continue;
+      const at = new Date(entry.at).toISOString();
+      entries.set(at + "|" + entry.status, { at, status: entry.status });
+    }
+  }
+  return [...entries.values()].sort((a, b) => b.at.localeCompare(a.at) || a.status.localeCompare(b.status))
+    .slice(0, REVIEW_HISTORY_LIMIT);
+}
+
+export function legacyReviewHistory(id) {
+  try {
+    const entries = JSON.parse(localStorage.getItem(`exam-tracker-review-log-${id}`) || "[]");
+    return Array.isArray(entries) ? mergeReviewHistory(entries) : [];
+  } catch {
+    return [];
+  }
+}

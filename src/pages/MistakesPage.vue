@@ -19,8 +19,10 @@ import DsLoadingState from "../components/ds/DsLoadingState.vue";
 import DsPageHeader from "../components/ds/DsPageHeader.vue";
 import DsSection from "../components/ds/DsSection.vue";
 import { useConfirm } from "../composables/useConfirm";
+import { useLocalDay } from "../composables/useLocalDay";
 import { confirmDiscardChanges } from "../composables/useUnsavedChanges";
 import { useTrackerStore } from "../stores/tracker";
+import { isReviewDue, reviewDateKey } from "../utils/mistakeReview";
 import {
   MISTAKE_DIFFICULTY_OPTIONS,
   MISTAKE_SORT_OPTIONS,
@@ -48,6 +50,7 @@ const filters = computed((previous) => {
 });
 const showForm = ref(false);
 const savingId = ref("");
+const today = useLocalDay();
 
 /**
  * 分页。
@@ -117,7 +120,7 @@ const statusCounts = computed(() => {
   return counts;
 });
 
-const filteredMistakes = computed(() => filterAndSortMistakes(store.mistakes, filters.value, store.subjectName));
+const filteredMistakes = computed(() => filterAndSortMistakes(store.mistakes, filters.value, store.subjectName, today.value));
 const pageCount = computed(() => Math.max(1, Math.ceil(filteredMistakes.value.length / pageSize)));
 const page = computed(() => Math.min(readMistakePage(route.query), pageCount.value));
 const pagedMistakes = computed(() => filteredMistakes.value.slice((page.value - 1) * pageSize, page.value * pageSize));
@@ -132,7 +135,7 @@ const imageCounts = computed(() => {
 
 const activeFilterCount = computed(() => {
   const { keyword, subjectId, knowledgePoint, status, difficulty } = filters.value;
-  return [keyword, subjectId, knowledgePoint, status, difficulty].filter(Boolean).length;
+  return [keyword, subjectId, knowledgePoint, status, difficulty, filters.value.due].filter(Boolean).length;
 });
 
 /**
@@ -207,23 +210,11 @@ async function setStatus(item, status) {
   if (current === status || savingId.value) return;
   savingId.value = item.id;
   try {
-    await store.updateMistake(item.id, { status, reviewedAt: new Date().toISOString() });
-    if (status === "已掌握") recordReview(item.id, status);
-    store.notify(`已标记为「${status}」`, "success");
+    await store.setMistakeStatus(item.id, status);
+  } catch (error) {
+    store.notify(error.message || "保存掌握状态失败，请重试。", "error");
   } finally {
     savingId.value = "";
-  }
-}
-
-/** 复习日志只存在本地，不改动 IndexedDB 里的错题结构 */
-function recordReview(id, status) {
-  try {
-    const key = `exam-tracker-review-log-${id}`;
-    const log = JSON.parse(localStorage.getItem(key) || "[]");
-    log.unshift({ at: new Date().toISOString(), status });
-    localStorage.setItem(key, JSON.stringify(log.slice(0, 50)));
-  } catch {
-    /* 存不进去也不影响主流程 */
   }
 }
 
@@ -302,6 +293,13 @@ function formatDate(value) {
         </select>
       </label>
       <label class="ds-field">
+        <span class="ds-field-label">复习安排</span>
+        <select :value="filters.due ? 'due' : ''" @change="applyFilters({ due: $event.target.value === 'due' })">
+          <option value="">全部安排</option>
+          <option value="due">今日应复习（含逾期）</option>
+        </select>
+      </label>
+      <label class="ds-field">
         <span class="ds-field-label">排序</span>
         <select :value="filters.sort" @change="applyFilters({ sort: $event.target.value })">
           <option v-for="item in SORT_OPTIONS" :key="item.value" :value="item.value">{{ item.label }}</option>
@@ -339,6 +337,7 @@ function formatDate(value) {
               <span>{{ item.knowledgePoint || "未分类知识点" }}</span>
               <span>{{ item.difficulty || "难度未填" }}</span>
               <span>{{ formatDate(item.createdAt) }} 创建</span>
+              <span v-if="reviewDateKey(item.nextReviewAt)">{{ isReviewDue(item, today) ? '已到期' : '下次复习' }} · {{ reviewDateKey(item.nextReviewAt) }}</span>
               <span v-if="imageCounts.has(item.id)"><Image :size="13" /> {{ imageCounts.get(item.id) }} 张图</span>
               <span v-if="item.analysis">已写解析</span>
               <span v-else>待补解析</span>
@@ -378,7 +377,7 @@ function formatDate(value) {
     <DsEmptyState
       v-else
       :icon="store.mistakes.length ? Inbox : BookOpenCheck"
-      :title="store.mistakes.length ? '没有符合条件的错题' : '错题库还是空的'"
+      :title="filters.due && store.mistakes.length ? '当前筛选下没有到期错题' : store.mistakes.length ? '没有符合条件的错题' : '错题库还是空的'"
       :description="
         store.mistakes.length ? '换个状态或清空筛选看看。' : '记录错题后，可以在这里按科目和章节连续复习。'
       "

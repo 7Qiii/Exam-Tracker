@@ -7,7 +7,7 @@
  *   所以「筛出 5 道不熟的题」就能顺着这 5 道翻完。
  * - 状态可以就地切换，不用进编辑表单。
  * - 桌面端支持快捷键：← → 翻题，1–5 切换状态。
- * - 复习日志只写 localStorage，不改动 IndexedDB 里错题的数据结构。
+ * - 一轮复习按进入时的顺序翻题，评分和改期后仍能继续。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
@@ -16,8 +16,10 @@ import MistakeForm from "../components/MistakeForm.vue";
 import DsEmptyState from "../components/ds/DsEmptyState.vue";
 import DsPageHeader from "../components/ds/DsPageHeader.vue";
 import { useConfirm } from "../composables/useConfirm";
+import { useLocalDay } from "../composables/useLocalDay";
 import { confirmDiscardChanges } from "../composables/useUnsavedChanges";
 import { useTrackerStore } from "../stores/tracker";
+import { isReviewDue, REVIEW_HISTORY_LIMIT, reviewDateKey } from "../utils/mistakeReview";
 import { MISTAKE_STATUS_OPTIONS, filterAndSortMistakes, readMistakeFilters, readMistakePage, toMistakeQuery } from "../utils/mistakeQueue";
 
 const route = useRoute();
@@ -27,21 +29,31 @@ const { confirm } = useConfirm();
 
 const isEditing = ref(false);
 const savingStatus = ref("");
-const reviewLog = ref([]);
+const today = useLocalDay();
+const showAnalysis = ref(false);
+const reviewChoice = ref("");
+const completedId = ref("");
+const showAllReviews = ref(false);
 
 const mistake = computed(() => store.mistakes.find((item) => item.id === route.params.id));
 const images = computed(() =>
   mistake.value ? store.images.filter((item) => item.ownerType === "mistake" && item.ownerId === mistake.value.id) : []
 );
 
-/** 当前复习队列：和列表页用同一套筛选/排序，条件来自地址栏 */
-const reviewQueue = computed(() =>
-  filterAndSortMistakes(store.mistakes, readMistakeFilters(route.query), store.subjectName)
-);
+// 只固定顺序。翻题仍读取最新内容，并跳过本轮中途被删除的题。
+const queueIds = ref([]);
+watch([() => JSON.stringify(readMistakeFilters(route.query)), () => store.isReady], () => {
+  queueIds.value = filterAndSortMistakes(store.mistakes, readMistakeFilters(route.query), store.subjectName, today.value)
+    .map((item) => item.id);
+}, { immediate: true });
+const reviewQueue = computed(() => {
+  const byId = new Map(store.mistakes.map((item) => [item.id, item]));
+  return queueIds.value.map((id) => byId.get(id)).filter(Boolean);
+});
 const currentIndex = computed(() => reviewQueue.value.findIndex((item) => item.id === route.params.id));
 const previousMistake = computed(() => (currentIndex.value > 0 ? reviewQueue.value[currentIndex.value - 1] : null));
 const nextMistake = computed(() =>
-  currentIndex.value > -1 && currentIndex.value < reviewQueue.value.length - 1 ? reviewQueue.value[currentIndex.value + 1] : null
+  reviewQueue.value[currentIndex.value + 1] || null
 );
 const queueSize = computed(() => reviewQueue.value.length);
 
@@ -80,65 +92,31 @@ function imageSrc(image) {
   return imageSources.value[image.id] || "";
 }
 
-const reviewCount = computed(() => reviewLog.value.length);
-
-const nextReviewText = computed(() => {
-  const value = mistake.value?.nextReviewAt;
-  if (!value) return "未安排";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleDateString("zh-CN");
-});
+const reviewLog = computed(() => mistake.value?.reviewHistory || []);
+const reviewCountText = computed(() => reviewLog.value.length < REVIEW_HISTORY_LIMIT
+  ? `已复习 ${reviewLog.value.length} 次` : `已保存最近 ${REVIEW_HISTORY_LIMIT} 次复习`);
+const scheduledDay = computed(() => reviewDateKey(mistake.value?.nextReviewAt));
+const selectedChoice = computed(() => reviewChoice.value || (isReviewDue(mistake.value || {}, today.value)
+  ? "1" : scheduledDay.value ? "keep" : "none"));
 
 const mistakeMetaLine = computed(() => {
   if (!mistake.value) return "";
   return [
     mistake.value.difficulty || "难度未填",
-    `已复习 ${reviewCount.value} 次`,
-    `下次复习：${nextReviewText.value}`,
+    reviewCountText.value,
+    `下次复习 ${scheduledDay.value || "未安排"}`,
     mistake.value.sourceRecordId ? "已关联成绩" : ""
   ]
     .filter(Boolean)
     .join(" · ");
 });
 
-function logKey(id) {
-  return `exam-tracker-review-log-${id}`;
-}
-
-function readReviewLog(id) {
-  if (!id) return [];
-  try {
-    const parsed = JSON.parse(localStorage.getItem(logKey(id)) || "[]");
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-function appendReviewLog(id, status, reviewedAt) {
-  const isCurrent = route.params.id === id;
-  const next = [{ at: reviewedAt, status }, ...(isCurrent ? reviewLog.value : readReviewLog(id))].slice(0, 50);
-  if (isCurrent) reviewLog.value = next;
-  try {
-    localStorage.setItem(logKey(id), JSON.stringify(next));
-  } catch {
-    store.notify("复习状态已保存，浏览器无法写入本地复习日志。", "error");
-  }
-}
-
-async function setStatus(status, logRepeat = false) {
+async function setStatus(status) {
   const item = mistake.value;
-  if (!item || savingStatus.value) return;
-  const sameStatus = (item.status || "待复盘") === status;
-  if (sameStatus && !logRepeat) return;
-  const { id } = item;
-  const reviewedAt = new Date().toISOString();
+  if (!item || savingStatus.value || (item.status || "待复盘") === status) return;
   savingStatus.value = status;
   try {
-    await store.updateMistake(id, { status, reviewedAt });
-    appendReviewLog(id, status, reviewedAt);
-    store.notify(sameStatus ? "已记录本次复习" : `已标记为「${status}」`, "success");
+    await store.setMistakeStatus(item.id, status);
   } catch (error) {
     store.notify(error.message || "保存复习状态失败，请重试。", "error", 6000);
   } finally {
@@ -146,8 +124,19 @@ async function setStatus(status, logRepeat = false) {
   }
 }
 
-function markReviewed() {
-  return setStatus("已掌握", true);
+async function markReviewed() {
+  const id = mistake.value?.id;
+  if (!id || savingStatus.value || completedId.value === id) return;
+  savingStatus.value = "review";
+  try {
+    await store.completeMistakeReview(id, selectedChoice.value);
+    if (route.params.id === id) completedId.value = id;
+    store.notify("已记录本次复习", "success");
+  } catch (error) {
+    store.notify(error.message || "保存复习记录失败，请重试。", "error");
+  } finally {
+    savingStatus.value = "";
+  }
 }
 
 function goTo(target) {
@@ -181,7 +170,7 @@ async function cancelEdit() {
 }
 
 function onKeydown(event) {
-  if (isEditing.value) return;
+  if (isEditing.value || document.querySelector('[role="dialog"], dialog[open]')) return;
   const tag = event.target?.tagName;
   // 正在输入框里打字就不要抢快捷键
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || event.target?.isContentEditable) return;
@@ -206,8 +195,11 @@ function onKeydown(event) {
 
 watch(
   () => route.params.id,
-  (id) => {
-    reviewLog.value = readReviewLog(id);
+  () => {
+    showAnalysis.value = false;
+    reviewChoice.value = "";
+    completedId.value = "";
+    showAllReviews.value = false;
     // 换题时退出编辑态并回到顶部，避免翻页后停在半空
     isEditing.value = false;
     window.scrollTo({ top: 0, behavior: "auto" });
@@ -239,7 +231,7 @@ function formatDateTime(value) {
         <ArrowLeft :size="16" />返回错题库
       </RouterLink>
       <div class="review-toolbar-nav">
-        <span v-if="queueSize" class="review-position">{{ currentIndex + 1 }} / {{ queueSize }}</span>
+        <span v-if="currentIndex >= 0" class="review-position">{{ currentIndex + 1 }} / {{ queueSize }}</span>
         <button class="secondary-button compact" type="button" :disabled="!previousMistake" @click="goTo(previousMistake)">
           <ChevronLeft :size="16" />上一题
         </button>
@@ -276,7 +268,8 @@ function formatDateTime(value) {
             :key="status"
             type="button"
             :class="{ active: (mistake.status || '待复盘') === status }"
-            :disabled="Boolean(savingStatus)"
+            :aria-pressed="(mistake.status || '待复盘') === status"
+            :disabled="isEditing || Boolean(savingStatus)"
             @click="setStatus(status)"
           >
             {{ status }}
@@ -300,17 +293,20 @@ function formatDateTime(value) {
             <p v-else class="ds-muted">还没有补充题目内容。可以在编辑里粘贴题干、公式或图片说明。</p>
           </article>
 
+          <article v-if="images.length" class="mistake-image-grid">
+            <img v-for="image in images" :key="image.id" :src="imageSrc(image)" :alt="image.name" loading="lazy" />
+          </article>
+
           <article class="reading-block">
             <div class="reading-block-head">
               <h3>解析与复盘</h3>
-              <span>{{ mistake.analysis ? "已写解析" : "待补充" }}</span>
+              <button v-if="mistake.analysis" type="button" class="secondary-button compact"
+                :aria-expanded="showAnalysis" aria-controls="review-analysis" @click="showAnalysis = !showAnalysis">
+                {{ showAnalysis ? "收起解析" : "查看解析" }}
+              </button>
             </div>
-            <p v-if="mistake.analysis">{{ mistake.analysis }}</p>
+            <p v-if="mistake.analysis" v-show="showAnalysis" id="review-analysis">{{ mistake.analysis }}</p>
             <p v-else class="ds-muted">建议写下错误原因、正确思路，以及下次遇到同类题的判断方法。</p>
-          </article>
-
-          <article v-if="images.length" class="mistake-image-grid">
-            <img v-for="image in images" :key="image.id" :src="imageSrc(image)" :alt="image.name" loading="lazy" />
           </article>
         </div>
 
@@ -318,25 +314,34 @@ function formatDateTime(value) {
           <div class="review-status-card">
             <RotateCcw :size="18" />
             <strong>复习进度</strong>
-            <span>已复习 {{ reviewCount }} 次 · 下次 {{ nextReviewText }}</span>
-            <button class="primary-button" type="button" :disabled="Boolean(savingStatus)" @click="markReviewed">
-              <Check :size="16" />{{ savingStatus ? "保存中" : "完成本次复习" }}
+            <label class="ds-field">
+              <span>完成后的下次安排</span>
+              <select :value="selectedChoice" :disabled="Boolean(savingStatus) || completedId === mistake.id"
+                @change="reviewChoice = $event.target.value">
+                <option v-if="scheduledDay" value="keep">保留原日期（{{ scheduledDay }}）</option>
+                <option value="1">明天</option>
+                <option value="3">3 天后</option>
+                <option value="7">7 天后</option>
+                <option value="none">暂不安排</option>
+              </select>
+            </label>
+            <button class="primary-button" type="button" :disabled="Boolean(savingStatus) || completedId === mistake.id" @click="markReviewed">
+              <Check :size="16" />{{ completedId === mistake.id ? "已记录本次复习" : savingStatus === "review" ? "保存中" : "完成本次复习" }}
             </button>
-          </div>
-
-          <div class="review-tip">
-            <strong>复盘提示</strong>
-            <span>先遮住解析，尝试重新作答；真的卡住了，再把卡点补进解析里。</span>
           </div>
 
           <div v-if="reviewLog.length" class="review-history">
             <strong>复习历史</strong>
             <div class="review-history-list">
-              <div v-for="(entry, index) in reviewLog.slice(0, 5)" :key="index" class="review-history-item">
+              <div v-for="entry in (showAllReviews ? reviewLog : reviewLog.slice(0, 5))" :key="entry.at + entry.status" class="review-history-item">
                 <strong>{{ entry.status || "已复习" }}</strong>
                 <span>{{ formatDateTime(entry.at) }}</span>
               </div>
             </div>
+            <button v-if="reviewLog.length > 5" type="button" class="secondary-button compact"
+              :aria-expanded="showAllReviews" @click="showAllReviews = !showAllReviews">
+              {{ showAllReviews ? "收起历史" : `查看全部 ${reviewLog.length} 条` }}
+            </button>
           </div>
         </aside>
       </div>

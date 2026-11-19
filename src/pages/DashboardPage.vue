@@ -42,6 +42,8 @@ import DsSection from "../components/ds/DsSection.vue";
 import DsStatCard from "../components/ds/DsStatCard.vue";
 import { confirmDiscardChanges } from "../composables/useUnsavedChanges";
 import { useTrackerStore } from "../stores/tracker";
+import { useLocalDay } from "../composables/useLocalDay";
+import { isReviewDue } from "../utils/mistakeReview";
 import { formatDuration } from "../utils/recordDisplay";
 import { isInDateRange, localDateKey } from "../utils/dateRange";
 import { downloadBackup } from "../utils/downloadBackup";
@@ -110,10 +112,17 @@ function clearFilter() {
  * 时间口径
  * ------------------------------------------------------------------ */
 
-const todayKey = localDateKey(new Date());
+const todayKey = useLocalDay();
+const dueCount = computed(() => store.mistakes.filter((item) =>
+  (!selectedSubject.value || item.subjectId === selectedSubject.value) && isReviewDue(item, todayKey.value)
+).length);
+const reviewLink = computed(() => ({ name: "mistakes", query: {
+  ...(selectedSubject.value && { subject: selectedSubject.value }),
+  ...(dueCount.value && { review: "due" })
+} }));
 
 function inRange(dateString) {
-  return isInDateRange(dateString, rangeDays.value);
+  return isInDateRange(dateString, rangeDays.value, new Date(`${todayKey.value}T12:00:00`));
 }
 
 /** 只看时间范围，不看科目 */
@@ -206,7 +215,7 @@ const metrics = computed(() => [
  * 今日数据：只用于底部脚注的「今天已学习」
  * ------------------------------------------------------------------ */
 
-const todayRecords = computed(() => store.records.filter((record) => record.date === todayKey));
+const todayRecords = computed(() => store.records.filter((record) => record.date === todayKey.value));
 const todayMinutes = computed(() => todayRecords.value.reduce((sum, record) => sum + (Number(record.durationMinutes) || 0), 0));
 
 const backupAgeDays = computed(() => {
@@ -217,7 +226,7 @@ const backupAgeDays = computed(() => {
 });
 
 const todayLabel = computed(() =>
-  new Date().toLocaleDateString("zh-CN", { month: "long", day: "numeric", weekday: "long" })
+  new Date(`${todayKey.value}T12:00:00`).toLocaleDateString("zh-CN", { month: "long", day: "numeric", weekday: "long" })
 );
 
 const greeting = computed(() => {
@@ -393,9 +402,9 @@ function onBackupImported(message, warning) {
             <ClipboardPlus :size="17" />
             {{ showRecordForm ? "收起录入" : "记录成绩" }}
           </button>
-          <RouterLink class="secondary-button" to="/mistakes">
+          <RouterLink class="secondary-button" :to="reviewLink">
             <BookOpenCheck :size="17" />
-            复习错题
+            {{ dueCount ? `今日应复习 · ${dueCount} 题` : "复习错题" }}
           </RouterLink>
         </div>
       </div>

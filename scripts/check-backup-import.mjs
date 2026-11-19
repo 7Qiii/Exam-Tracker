@@ -1,18 +1,8 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { createRequire } from "node:module";
+import { chromium, findBrowser } from "./lib/browser.mjs";
 import { createServer } from "vite";
 import vue from "@vitejs/plugin-vue";
 
-let chromium;
-for (const base of [import.meta.url, "C:/Users/Administrator/.workbuddy-ai/binaries/node/workspace/package.json"]) {
-  try { chromium = createRequire(base)("playwright-core").chromium; break; } catch { /* Try the bundled runtime. */ }
-}
-assert.ok(chromium, "playwright-core is required");
-const executablePath = [
-  "C:/Program Files/Google/Chrome/Application/chrome.exe",
-  "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"
-].find(existsSync);
 const server = await createServer({
   configFile: false,
   plugins: [vue()],
@@ -27,7 +17,7 @@ let browser;
 try {
   await server.listen();
   const base = `http://127.0.0.1:${server.httpServer.address().port}`;
-  browser = await chromium.launch({ executablePath, headless: true });
+  browser = await chromium.launch({ executablePath: findBrowser(), headless: true });
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   page.setDefaultTimeout(8000);
   await page.goto(`${base}/#/backup`);

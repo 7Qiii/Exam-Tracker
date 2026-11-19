@@ -1,4 +1,6 @@
 import Dexie from "dexie";
+import { toRaw } from "vue";
+import { legacyReviewHistory, mergeReviewHistory } from "../utils/mistakeReview.js";
 import { BACKUP_TABLES, BACKUP_VERSION, BackupImportError, backupTimestamp } from "./backup.js";
 
 export const db = new Dexie("exam-tracker-v3");
@@ -11,6 +13,12 @@ db.version(1).stores({
 });
 
 db.version(2).stores({ deletedRecords: "id" });
+db.version(3).stores({}).upgrade((transaction) =>
+  transaction.table("mistakes").toCollection().modify((mistake) => {
+    const legacy = legacyReviewHistory(mistake.id);
+    if (legacy.length) mistake.reviewHistory = mergeReviewHistory(mistake.reviewHistory, legacy);
+  })
+);
 
 export const defaultSubjects = [
   { id: "math1", name: "数一", fullScore: 150, color: "#177ddc", sortOrder: 0, hidden: false },
@@ -310,7 +318,10 @@ async function planPortableImport(backup, { merge = true, restoreDeleted = false
         continue;
       }
       const local = existing.get(row.id);
-      if (merge && local && !canUpdateFromBackup(table, local, row)) {
+      const keepLocal = merge && local && !canUpdateFromBackup(table, local, row);
+      const history = merge && local && table === "mistakes"
+        ? mergeReviewHistory(local.reviewHistory, row.reviewHistory) : null;
+      if (keepLocal && (!history || JSON.stringify(history) === JSON.stringify(local.reviewHistory || []))) {
         stats.skipped += 1;
         continue;
       }
@@ -330,8 +341,9 @@ async function planPortableImport(backup, { merge = true, restoreDeleted = false
       if (table === "mistakes") mistakeIds.add(row.id);
       if (table === "images" && !row.blob) stats.remoteOnly += 1;
       stats[merge && local ? "updated" : "added"] += 1;
-      const next = { ...row };
-      if (cloudConfigured) next.restoredFromBackup = true;
+      const next = { ...(keepLocal ? local : row) };
+      if (history?.length) next.reviewHistory = history;
+      if (cloudConfigured && !keepLocal) next.restoredFromBackup = true;
       if (deleted?.userId && deleted.userId === userId) {
         // 恢复是一次新的显式操作，上传要排在同一账号已发出的删除之后。
         next.pendingSync = true;
@@ -411,7 +423,7 @@ function sampleMistake(subjectId, title, knowledgePoint, reason, status, daysAgo
 function toPlainEntries(entries) {
   return entries.map((entry) => {
     const plain = {};
-    Object.entries(entry || {}).forEach(([key, value]) => {
+    Object.entries(toRaw(entry) || {}).forEach(([key, value]) => {
       if (value !== undefined) {
         plain[key] = value;
       }

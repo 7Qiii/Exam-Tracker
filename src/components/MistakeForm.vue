@@ -6,6 +6,7 @@ import { useUnsavedFields } from "../composables/useUnsavedChanges";
 import { useTrackerStore } from "../stores/tracker";
 import { analyzeMistakeImage, analyzeMistakeImageUrl } from "../services/aiReview";
 import { MISTAKE_DIFFICULTY_OPTIONS } from "../utils/mistakeQueue";
+import { reviewDateKey } from "../utils/mistakeReview";
 
 const props = defineProps({
   mistake: { type: Object, default: null },
@@ -229,7 +230,7 @@ watch(
     form.sourceRecordId = source.sourceRecordId || queryRecord?.id || "";
     form.questionText = source.questionText || "";
     form.analysis = source.analysis || "";
-    form.nextReviewAt = source.nextReviewAt || "";
+    form.nextReviewAt = reviewDateKey(source.nextReviewAt);
     if (queryRecord) {
       form.subjectId = queryRecord.subjectId;
       form.title = queryRecord.paperName ? `${queryRecord.paperName} 错题` : form.title;

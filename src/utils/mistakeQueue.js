@@ -1,5 +1,7 @@
 import { byId } from "./sorting";
 import { normalizeSearch } from "./recordDisplay";
+import { localDateKey } from "./dateRange";
+import { isReviewDue } from "./mistakeReview";
 
 /**
  * 错题复习队列：筛选 + 排序的唯一实现。
@@ -30,6 +32,7 @@ export function readMistakeFilters(query = {}) {
     keyword: pick("q"),
     subjectId: pick("subject"),
     knowledgePoint: pick("chapter"),
+    due: pick("review") === "due",
     status: MISTAKE_STATUS_OPTIONS.includes(pick("status")) ? pick("status") : "",
     difficulty: MISTAKE_DIFFICULTY_OPTIONS.includes(pick("difficulty")) ? pick("difficulty") : "",
     sort: MISTAKE_SORT_OPTIONS.some((item) => item.value === sort) ? sort : DEFAULT_SORT
@@ -47,6 +50,7 @@ export function toMistakeQuery(filters = {}, page = 1) {
   if (filters.keyword) query.q = filters.keyword;
   if (filters.subjectId) query.subject = filters.subjectId;
   if (filters.knowledgePoint) query.chapter = filters.knowledgePoint;
+  if (filters.due) query.review = "due";
   if (filters.status) query.status = filters.status;
   if (filters.difficulty) query.difficulty = filters.difficulty;
   if (filters.sort && filters.sort !== DEFAULT_SORT) query.sort = filters.sort;
@@ -59,7 +63,7 @@ export function hasActiveMistakeFilters(filters = {}) {
     filters.keyword ||
       filters.subjectId ||
       filters.knowledgePoint ||
-      filters.status ||
+      filters.status || filters.due ||
       filters.difficulty ||
       (filters.sort && filters.sort !== DEFAULT_SORT)
   );
@@ -70,11 +74,12 @@ export function hasActiveMistakeFilters(filters = {}) {
  * @param {object} filters readMistakeFilters() 的返回值
  * @param {(id:string)=>string} subjectName 科目名解析函数
  */
-export function filterAndSortMistakes(mistakes, filters, subjectName = () => "") {
+export function filterAndSortMistakes(mistakes, filters, subjectName = () => "", today = localDateKey(new Date())) {
   const keyword = normalizeSearch(filters.keyword);
   const list = mistakes.filter((item) => {
     return (
       (!filters.subjectId || item.subjectId === filters.subjectId) &&
+      (!filters.due || isReviewDue(item, today)) &&
       (!filters.knowledgePoint || (item.knowledgePoint || "") === filters.knowledgePoint) &&
       (!filters.status || (item.status || "待复盘") === filters.status) &&
       (!filters.difficulty || (item.difficulty || "") === filters.difficulty) &&

@@ -17,6 +17,8 @@ import {
 import { BackupImportError, backupTimestamp, inspectBackupPayload } from "../services/backup";
 import { compressImage } from "../services/imageTools";
 import { compareByTimeThenId } from "../utils/sorting";
+import { localDateKey } from "../utils/dateRange";
+import { mergeReviewHistory, nextReviewDate } from "../utils/mistakeReview";
 import { appendNoteMeta, normalizeReadingParts, readingPartsFromRecord, recordTitle, stripNoteMeta } from "../utils/recordDisplay";
 import { uploadMistakeImage } from "../services/r2";
 import {
@@ -81,6 +83,7 @@ export const useTrackerStore = defineStore("tracker", () => {
   let recordSyncRequested = false;
   let recordSyncError = "";
   let backupImportRevision = 0;
+  const mistakeUploads = new Map();
 
   const subjectMap = computed(() => new Map(subjects.value.map((subject) => [subject.id, subject])));
   const recordMap = computed(() => new Map(records.value.map((record) => [record.id, record])));
@@ -201,7 +204,9 @@ export const useTrackerStore = defineStore("tracker", () => {
         }
         subjects.value = normalizeSubjects(data.subjects.length ? [...cloudSubjects.values()] : subjects.value);
         records.value = mergeCloudEntries(cloudRecords, records.value, isSameRecord, isDemoRecord, reconcileRestored);
-        mistakes.value = mergeCloudEntries(data.mistakes, mistakes.value, isSameMistake, isDemoMistake, reconcileRestored);
+        const localMistakes = new Map(mistakes.value.map((item) => [item.id, item]));
+        const incomingMistakes = data.mistakes.map((item) => keepLocalReview(item, localMistakes.get(item.id)));
+        mistakes.value = mergeCloudEntries(incomingMistakes, mistakes.value, isSameMistake, isDemoMistake, reconcileRestored);
         images.value = mergeCloudImages(data.images, reconcileRestored);
         markSyncHeartbeat();
         const removedMistakeIds = await purgeDemoEntries();
@@ -457,10 +462,11 @@ export const useTrackerStore = defineStore("tracker", () => {
       createdAt: now,
       updatedAt: now
     };
-    await db.mistakes.put(mistake);
-    mistakes.value.unshift(mistake);
-    const synced = await safeCloud(() => upsertMistake(mistake));
-    if (synced) await markMistakeSynced(mistake.id);
+    await writeRecordChanges(async () => {
+      await db.mistakes.put(mistake);
+      mistakes.value.unshift(mistake);
+    });
+    scheduleAutoSync(250, true);
     if (files.length) {
       const saved = await saveMistakeImages(mistake.id, files);
       images.value.push(...saved);
@@ -469,15 +475,39 @@ export const useTrackerStore = defineStore("tracker", () => {
     return mistake;
   }
 
+  async function saveMistakeChange(id, change) {
+    await writeRecordChanges(async () => {
+      const saved = await db.transaction("rw", db.mistakes, async () => {
+        const item = await db.mistakes.get(id);
+        if (!item) throw new Error("这道错题已被删除。");
+        const now = new Date();
+        const next = { ...item, ...change(item, now), pendingSync: true, updatedAt: now.toISOString() };
+        await db.mistakes.put(next);
+        return next;
+      });
+      mistakes.value = upsertById(mistakes.value, saved);
+    });
+    scheduleAutoSync(250, true);
+  }
+
+  function completeMistakeReview(id, choice) {
+    return saveMistakeChange(id, (item, now) => {
+      const at = now.toISOString();
+      return {
+        reviewedAt: at,
+        nextReviewAt: nextReviewDate(choice, item.nextReviewAt, localDateKey(now)),
+        reviewHistory: mergeReviewHistory([{ at, status: item.status || "待复盘" }], item.reviewHistory)
+      };
+    });
+  }
+
+  async function setMistakeStatus(id, status) {
+    await saveMistakeChange(id, () => ({ status }));
+    notify(`已标记为「${status}」`, "success");
+  }
+
   async function updateMistake(id, patch, files = []) {
-    const next = { ...patch, pendingSync: true, updatedAt: new Date().toISOString() };
-    await db.mistakes.update(id, next);
-    mistakes.value = mistakes.value.map((mistake) => (mistake.id === id ? { ...mistake, ...next } : mistake));
-    const mistake = mistakes.value.find((item) => item.id === id);
-    if (mistake) {
-      const synced = await safeCloud(() => upsertMistake(mistake));
-      if (synced) await markMistakeSynced(id);
-    }
+    await saveMistakeChange(id, () => patch);
     if (files.length) {
       const saved = await saveMistakeImages(id, files);
       images.value.push(...saved);
@@ -916,12 +946,7 @@ export const useTrackerStore = defineStore("tracker", () => {
   async function shouldWaitForMistakeSync(mistakeId) {
     const mistake = mistakes.value.find((item) => item.id === mistakeId);
     if (!mistake?.pendingSync) return false;
-    const synced = await safeCloud(() => upsertMistake(mistake));
-    if (synced) {
-      await markMistakeSynced(mistakeId);
-      return false;
-    }
-    return true;
+    return !(await syncMistake(mistakeId));
   }
 
   function shouldRetryImageUpload(error) {
@@ -1011,7 +1036,7 @@ export const useTrackerStore = defineStore("tracker", () => {
     return { ...remote, blob: local.blob, restoredFromBackup: true };
   }
 
-  function isRestoredBackupNewer(local, remote) {
+  function hasLaterTimestamp(local, remote) {
     const localTime = backupTimestamp(local);
     const remoteTime = backupTimestamp(remote);
     return localTime !== null && remoteTime !== null && localTime > remoteTime;
@@ -1024,7 +1049,7 @@ export const useTrackerStore = defineStore("tracker", () => {
       if (entry.restoredFromBackup && !entry.pendingSync) {
         // 导入前发起的读取不能确认刚导入的版本。缺少同 ID 时也只保存在本机。
         if (!reconcileRestored || !cloudEntry) merged.set(entry.id, entry);
-        else if (isRestoredBackupNewer(entry, cloudEntry)) {
+        else if (hasLaterTimestamp(entry, cloudEntry)) {
           merged.set(entry.id, { ...entry, restoredFromBackup: false, pendingSync: !(isDemo && isDemo(entry)) });
         }
         return;
@@ -1066,10 +1091,7 @@ export const useTrackerStore = defineStore("tracker", () => {
     const mistakeQueue = mistakes.value.filter((mistake) => mistake.pendingSync && !isDemoMistake(mistake));
     const [recordError] = await Promise.all([
       syncRecordQueue(),
-      Promise.all(mistakeQueue.map(async (mistake) => {
-        const synced = await safeCloud(() => upsertMistake(mistake));
-        if (synced) await markMistakeSynced(mistake.id);
-      }))
+      Promise.all(mistakeQueue.map((mistake) => syncMistake(mistake.id)))
     ]);
     if (recordError || syncError.value === recordSyncError) syncError.value = recordError;
     recordSyncError = recordError;
@@ -1217,9 +1239,33 @@ export const useTrackerStore = defineStore("tracker", () => {
     return mistakeIds;
   }
 
-  async function markMistakeSynced(id) {
-    await db.mistakes.update(id, { pendingSync: false });
-    mistakes.value = mistakes.value.map((mistake) => (mistake.id === id ? { ...mistake, pendingSync: false } : mistake));
+  function syncMistake(id) {
+    if (mistakeUploads.has(id)) return mistakeUploads.get(id);
+    const upload = uploadPendingMistake(id).finally(() => mistakeUploads.delete(id));
+    mistakeUploads.set(id, upload);
+    return upload;
+  }
+
+  async function uploadPendingMistake(id) {
+    const userId = user.value?.id;
+    while (userId && user.value?.id === userId) {
+      const sent = await db.mistakes.get(id);
+      if (!sent?.pendingSync) return Boolean(sent);
+      if (!(await safeCloud(() => upsertMistake(sent)))) return false;
+      if (user.value?.id !== userId) return false;
+      const acknowledged = await writeRecordChanges(async () => {
+        const current = await db.transaction("rw", db.mistakes, async () => {
+          const item = await db.mistakes.get(id);
+          if (!item || item.updatedAt !== sent.updatedAt || !isSameMistake(item, sent)) return null;
+          await db.mistakes.update(id, { pendingSync: false });
+          return { ...item, pendingSync: false };
+        });
+        if (current) mistakes.value = upsertById(mistakes.value, current);
+        return Boolean(current);
+      });
+      if (acknowledged) return true;
+    }
+    return false;
   }
 
   function isLocalPendingImage(image) {
@@ -1421,7 +1467,7 @@ export const useTrackerStore = defineStore("tracker", () => {
       const incoming = { ...record, pendingSync: false };
       const local = recordMap.value.get(incoming.id);
       const restoredOnly = local?.restoredFromBackup && !local.pendingSync;
-      if (restoredOnly && isRestoredBackupNewer(local, incoming)) return;
+      if (restoredOnly && hasLaterTimestamp(local, incoming)) return;
       // 批量上传由队列一次性确认，跳过 Realtime 回送的同版本记录。
       if (!restoredOnly && local && isSameRecord(local, incoming) &&
         (local.pendingSync || Date.parse(incoming.updatedAt) <= Date.parse(local.updatedAt))) return;
@@ -1451,15 +1497,23 @@ export const useTrackerStore = defineStore("tracker", () => {
     });
   }
 
-  async function applyRealtimeMistake(mistake) {
-    const incoming = { ...mistake, pendingSync: false };
-    const local = mistakes.value.find((item) => item.id === incoming.id);
-    if (local?.restoredFromBackup && !local.pendingSync && isRestoredBackupNewer(local, incoming)) return;
-    if (local?.pendingSync && !isSameMistake(local, incoming)) return;
-    const nextMistake = local?.pendingSync ? { ...local, pendingSync: false } : incoming;
-    mistakes.value = sortMistakes(upsertById(mistakes.value, nextMistake));
-    await db.mistakes.put(nextMistake);
-    markSyncHeartbeat();
+  function keepLocalReview(remote, local) {
+    if (!local) return remote;
+    const { reviewHistory, reviewedAt, difficulty } = toRaw(local);
+    return { ...remote, ...(reviewHistory && { reviewHistory }), ...(reviewedAt && { reviewedAt }),
+      ...(difficulty && { difficulty }) };
+  }
+
+  function applyRealtimeMistake(mistake) {
+    return writeRecordChanges(async () => {
+      const local = mistakes.value.find((item) => item.id === mistake.id);
+      if (local && hasLaterTimestamp(local, mistake)) return;
+      if (local?.pendingSync && !isSameMistake(local, mistake)) return;
+      const next = { ...keepLocalReview(mistake, local), pendingSync: false };
+      await db.mistakes.put(next);
+      mistakes.value = sortMistakes(upsertById(mistakes.value, next));
+      markSyncHeartbeat();
+    });
   }
 
   async function removeRealtimeMistake(id) {
@@ -1641,6 +1695,9 @@ export const useTrackerStore = defineStore("tracker", () => {
     return (
       a.subjectId === b.subjectId &&
       a.title === b.title &&
+      (a.status || "待复盘") === (b.status || "待复盘") &&
+      (a.reason || "concept") === (b.reason || "concept") &&
+      (a.nextReviewAt || "") === (b.nextReviewAt || "") &&
       (a.knowledgePoint || "") === (b.knowledgePoint || "") &&
       (a.analysis || "") === (b.analysis || "") &&
       (a.sourceRecordId || "") === (b.sourceRecordId || "") &&
@@ -1730,6 +1787,8 @@ export const useTrackerStore = defineStore("tracker", () => {
     deletedRecordRemainingHours,
     addMistake,
     updateMistake,
+    completeMistakeReview,
+    setMistakeStatus,
     removeMistake,
     removeImage,
     saveSubjects,

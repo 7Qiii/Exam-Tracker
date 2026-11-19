@@ -24,12 +24,10 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { extname, join, normalize } from "node:path";
-import { createRequire } from "node:module";
+import { chromium, findBrowser } from "./lib/browser.mjs";
 import { listenSafePort } from "./lib/safe-listen.mjs";
 import { seedRows } from "./lib/seed-rows.mjs";
 
-const WORKSPACE = "C:/Users/Administrator/.workbuddy-ai/binaries/node/workspace";
-const chromium = createRequire(`${WORKSPACE}/package.json`)("playwright-core").chromium;
 
 const DIST = join(process.cwd(), "dist");
 const MIME = {
@@ -96,7 +94,7 @@ async function openSeeded(page, url) {
   await page.waitForTimeout(1000);
 }
 
-const browser = await chromium.launch({ channel: "chrome" });
+const browser = await chromium.launch({ executablePath: findBrowser(), headless: true });
 
 // 用小屏跑，列表才有足够长度滚起来
 const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
@@ -476,6 +474,8 @@ await seedRows(reviewPage, { mistakes: Array.from({ length: 18 }, (_, index) => 
   subjectId: "math1",
   title: `积分复习 ${index + 1}`,
   status: "待复盘",
+  analysis: `第 ${index + 1} 题的解析`,
+  nextReviewAt: "2001-01-01",
   createdAt: new Date(Date.UTC(2026, 8, index + 1)).toISOString()
 })) });
 await reviewPage.reload();
@@ -496,14 +496,19 @@ check(await reviewSearch.inputValue() === "积分" && await reviewPage.locator("
   "从复习返回后保留关键词和列表页码", "从复习返回后筛选或页码丢失");
 
 console.log("\n场景 11：复习保存尚未完成时翻到下一题");
+await reviewPage.getByLabel("复习安排").selectOption("due");
+await reviewPage.waitForURL((url) => url.hash.includes("review=due"));
 await reviewPage.getByRole("link", { name: "复习", exact: true }).first().click();
-await reviewPage.getByRole("heading", { name: reviewTitle, exact: true }).waitFor();
+await reviewPage.getByRole("button", { name: "查看解析" }).waitFor();
+check(await reviewPage.locator("#review-analysis").isHidden(), "打开题目时遮住解析", "解析提前显示");
+await reviewPage.getByRole("button", { name: "查看解析" }).click();
+check(await reviewPage.locator("#review-analysis").isVisible(), "可以展开解析", "无法展开解析");
 const getReviewId = () => reviewPage.evaluate(() => location.hash.split("?")[0].split("/").at(-1));
 const firstReviewId = await getReviewId();
 await reviewPage.evaluate(() => {
   const store = document.querySelector("#app").__vue_app__.config.globalProperties.$pinia._s.get("tracker");
-  const save = store.updateMistake;
-  store.updateMistake = async (...args) => {
+  const save = store.completeMistakeReview;
+  store.completeMistakeReview = async (...args) => {
     const result = await save(...args);
     await new Promise((resolve) => { window.finishReviewSave = resolve; });
     return result;
@@ -515,10 +520,13 @@ await reviewPage.getByRole("button", { name: "下一题" }).click();
 await reviewPage.waitForURL((url) => !url.hash.includes(`/${firstReviewId}?`));
 const secondReviewId = await getReviewId();
 await reviewPage.evaluate(() => window.finishReviewSave());
-await reviewPage.getByText("已标记为「已掌握」", { exact: true }).waitFor();
-const logs = await reviewPage.evaluate((ids) => ids.map((id) =>
-  JSON.parse(localStorage.getItem(`exam-tracker-review-log-${id}`) || "[]")), [firstReviewId, secondReviewId]);
-check(firstReviewId !== secondReviewId && logs[0].length === 1 && logs[0][0].status === "已掌握" && logs[1].length === 0,
+await reviewPage.getByText("已记录本次复习", { exact: true }).waitFor();
+check(await reviewPage.locator("#review-analysis").isHidden(), "换题后重新遮住解析", "下一题泄露解析");
+const logs = await reviewPage.evaluate((ids) => {
+  const store = document.querySelector("#app").__vue_app__.config.globalProperties.$pinia._s.get("tracker");
+  return ids.map((id) => store.mistakes.find((item) => item.id === id).reviewHistory || []);
+}, [firstReviewId, secondReviewId]);
+check(firstReviewId !== secondReviewId && logs[0].length === 1 && logs[0][0].status === "待复盘" && logs[1].length === 0,
   "复习日志只写入操作时的题目", "翻题后复习日志写错了题目");
 await reviewPage.close();
 

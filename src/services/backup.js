@@ -1,4 +1,5 @@
 import { normalizeReadingParts } from "../utils/recordDisplay.js";
+import { mergeReviewHistory, REVIEW_HISTORY_LIMIT, validReviewEntry } from "../utils/mistakeReview.js";
 
 export const BACKUP_VERSION = 3;
 export const BACKUP_TABLE_LABELS = {
@@ -111,10 +112,15 @@ function normalizeRecord(row) {
 function normalizeMistake(row) {
   if (!isId(row.subjectId)) throw new BackupImportError("缺少有效的科目 ID");
   if (typeof row.title !== "string" || !row.title.trim()) throw new BackupImportError("缺少错题标题");
+  if (row.reviewHistory != null && (!Array.isArray(row.reviewHistory) ||
+    row.reviewHistory.length > REVIEW_HISTORY_LIMIT || !row.reviewHistory.every(validReviewEntry))) {
+    throw new BackupImportError("复习历史格式无效");
+  }
   return {
     id: row.id,
     subjectId: row.subjectId,
     title: row.title,
+    ...(row.reviewHistory ? { reviewHistory: mergeReviewHistory(row.reviewHistory) } : {}),
     ...textFields(row, ["knowledgePoint", "reason", "difficulty", "status", "sourceRecordId",
       "questionText", "analysis", "nextReviewAt", "reviewedAt", "createdAt", "updatedAt"])
   };

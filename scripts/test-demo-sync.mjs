@@ -42,6 +42,7 @@ let cloudTables = { subjects: [], records: [], mistakes: [], mistake_images: [] 
 let failRecordDeletes = false;
 let holdRecordDelete = null;
 let holdRecordRead = null;
+let holdMistakeWrite = null;
 
 function recordDeleteIds(search) {
   const id = new URLSearchParams(search).get("id") || "";
@@ -97,6 +98,13 @@ globalThis.fetch = async (input, init = {}) => {
     const byId = new Map(cloudTables.records.map((row) => [row.id, row]));
     rows.forEach((row) => byId.set(row.id, row));
     cloudTables.records = [...byId.values()];
+    return jsonResponse([]);
+  }
+  if (method === "POST" && table === "mistakes") {
+    const hold = holdMistakeWrite;
+    holdMistakeWrite = null;
+    if (hold) await hold();
+    cloudTables.mistakes = [...cloudTables.mistakes.filter((item) => item.id !== body.id), body];
     return jsonResponse([]);
   }
   if (method === "GET" && table === "records" && holdRecordRead) {
@@ -473,6 +481,29 @@ await backupStore.loadFromCloud();
 check("重新校准后较新的云端版本写回本机", dbStub.read("records").find((row) => row.id === duringRead.id)?.score, 125);
 
 // ---------------------------------------------------------------------------
+
+section("并发复习和云端校准");
+const exercise = await backupStore.addMistake({ subjectId: "math1", title: "复习同步用题", status: "不熟", difficulty: "困难" });
+const firstWrite = holdRequest();
+holdMistakeWrite = firstWrite.hold;
+const syncing = backupStore.syncNow();
+await firstWrite.started;
+await backupStore.setMistakeStatus(exercise.id, "不会");
+await backupStore.completeMistakeReview(exercise.id, "3");
+const expected = dbStub.read("mistakes").find((row) => row.id === exercise.id);
+firstWrite.release();
+await syncing;
+const remote = cloudTables.mistakes.find((row) => row.id === exercise.id);
+check("旧回执未吞掉新掌握状态", remote.status, "不会");
+check("最后一次安排已送达", remote.next_review_at, expected.nextReviewAt);
+check("新版本送达后再清除等待标记", dbStub.read("mistakes").find((row) => row.id === exercise.id).pendingSync, false);
+cloudTables.mistakes = cloudTables.mistakes.map((row) => row.id === exercise.id
+  ? { ...row, status: "已整理", updated_at: new Date(Date.parse(row.updated_at) + 10000).toISOString() } : row);
+await backupStore.loadFromCloud();
+const refreshed = dbStub.read("mistakes").find((row) => row.id === exercise.id);
+check("校准能读入另一个设备的掌握状态", refreshed.status, "已整理");
+checkDeep("云端校准保留本机复习历史", refreshed.reviewHistory, expected.reviewHistory);
+check("校准保留本机难度", refreshed.difficulty, "困难");
 
 const cleared = env.cleanup();
 console.log(`\n${failed === 0 ? "全部通过" : "有失败"}：${passed} 通过 / ${failed} 失败（清理了 ${cleared} 个定时器）`);

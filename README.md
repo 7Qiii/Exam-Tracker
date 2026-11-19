@@ -5,7 +5,7 @@ Exam Tracker is a general-purpose exam review console for score tracking, mistak
 ## 使用
 
 ```powershell
-npm install
+npm ci
 npm run dev
 ```
 
@@ -21,7 +21,7 @@ npm run build
 
 - Vue3 + Vite + Pinia + Vue Router 控制台架构
 - 成绩记录、筛选、分页、详情页与 ECharts 统计图
-- 错题记录、分类检索、解析复盘
+- 错题记录、按科目和到期日筛选、看原图重做、展开解析和安排下次复习
 - 科目管理，支持默认科目排序与自定义科目扩展
 - 错题图片多图上传，图片 Blob 本地保存到 IndexedDB
 - 备份中心，支持导出、合并导入、覆盖恢复和清空确认
@@ -47,6 +47,8 @@ npm run build
 - Supabase Postgres：科目、成绩、错题、图片元数据
 - Cloudflare R2：错题图片本体
 - IndexedDB：本地缓存和未登录离线模式
+
+每道错题会保留最近 50 次复习明细。旧版浏览器里的复习历史在首次升级时迁入 IndexedDB，随 JSON 备份导出。两台设备合并备份时，相同的复习条目只保留一次。掌握状态和下次复习日期沿用现有云同步。
 
 需要先在 Supabase SQL Editor 执行 `supabase/schema.sql`，然后在 Vercel 配置 `.env.example` 中列出的环境变量。
 
@@ -82,4 +84,19 @@ Vercel 使用根目录部署：
 
 - 网页 App 冷启动时，iPadOS 先显示静态启动图，随后网页播放 Score Record 入场动画。通过 `npm run build` 和 `npm run check:pwa` 验证构建产物。真机验收时，联网打开主屏幕图标一次，再从 App 切换器关闭并重开。
 - Vue 在首路由和本机档案渲染完成，或档案读取错误界面出现后，向 `document` 发送一次 `score-record:launch-ready`。后续的 iOS 容器可以在页面初始化前监听这个事件，用它交接启动画面，并保留超时退场。
-- iPad / iPhone 原生 App 在独立目录 `G:\ScoreRecordApp` 中开发，其 iOS 工程、依赖和构建说明由独立仓库维护。[ScoreRecordApp](https://github.com/7Qiii/ScoreRecordApp)
+- iPad / iPhone 原生工程由独立仓库维护。[ScoreRecordApp](https://github.com/7Qiii/ScoreRecordApp)
+
+## 在另一台电脑接着开发
+
+用 Codex 打开本仓库。已有检出先运行 `git pull --ff-only`，再用 `git log -4 --oneline` 查看最近提交。每轮面向用户的改动记录在 [更新记录](docs/REDESIGN.md)。
+
+使用 Node.js 22.12 或更高版本。安装依赖后，`npm run check:review` 可单独验证旧档案升级、复习安排和备份往返。错题列表与详情共用 `src/utils/mistakeQueue.js` 的筛选规则，保存复习及同步回执由 `src/stores/tracker.js` 处理。
+
+完整验证可在项目根目录运行：
+
+```sh
+npm ci
+npm run build
+npx playwright install chromium
+npm run check
+```
