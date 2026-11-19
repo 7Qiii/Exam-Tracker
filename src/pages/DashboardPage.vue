@@ -32,6 +32,7 @@ import {
   Upload
 } from "@lucide/vue";
 import ContributionHeatmap from "../components/ContributionHeatmap.vue";
+import StudyWeek from "../components/StudyWeek.vue";
 import BackupImportControl from "../components/BackupImportControl.vue";
 import RecordForm from "../components/RecordForm.vue";
 import ScoreCharts from "../components/ScoreCharts.vue";
@@ -229,20 +230,11 @@ const todayLabel = computed(() =>
   new Date(`${todayKey.value}T12:00:00`).toLocaleDateString("zh-CN", { month: "long", day: "numeric", weekday: "long" })
 );
 
-const greeting = computed(() => {
-  const hour = new Date().getHours();
-  if (hour < 6) return "还在熬夜？先把今天最要紧的一件事做掉。";
-  if (hour < 12) return "早上好，今天从一套卷子开始。";
-  if (hour < 18) return "下午好，接着把节奏稳住。";
-  return "晚上好，花十分钟复盘一下今天。";
-});
-
 const welcomeHint = computed(() => {
-  if (!store.records.length && !store.mistakes.length) return "还没有任何数据。先记一次成绩或一道错题，这里就会长出趋势和掌握度。";
-  if (!scopedRecords.value.length && !scopedMistakes.value.length) return "当前范围还没有学习记录，切换筛选看看，或从一次新练习开始。";
-  const pending = pendingMistakes.value.length;
-  if (pending) return `当前有 ${pending} 道错题待复盘，处理完这一批，掌握度会明显好看。`;
-  return scopedMistakes.value.length ? "当前范围的错题已全部掌握，继续保持练习节奏。" : "记录练习中的难点，让下一次复盘更有方向。";
+  const records = todayRecords.value.filter((item) => !selectedSubject.value || item.subjectId === selectedSubject.value);
+  if (!records.length) return "今天还没有成绩记录。";
+  const minutes = records.reduce((total, item) => total + (Number(item.durationMinutes) || 0), 0);
+  return `今天已记录 ${records.length} 次练习${minutes ? "，共 " + formatStudyDuration(minutes) : ""}。`;
 });
 
 const rangeLabel = computed(() => rangeOptions.find((item) => item.value === rangeDays.value)?.label || "全部");
@@ -385,28 +377,24 @@ function onBackupImported(message, warning) {
 
 <template>
   <div class="page-stack dashboard-page">
-    <!-- 1. 欢迎区：只留问候语 + 两个动作。
-         原来这里还挂着一份「今日待办」列表（错题到期 / 今天记了几条），
-         但它和下面的核心指标、错题库入口说的是同一件事，属于重复播报，
-         已经去掉；「该备份了」这条提醒挪到下面的「提醒」模块继续保留。 -->
     <section class="ds-welcome-block">
       <div class="ds-welcome">
-        <div>
+        <div class="welcome-copy">
           <p class="eyebrow">{{ todayLabel }}</p>
-          <h1>把每次练习，变成进步。</h1>
-          <p class="dashboard-greeting">{{ greeting }}</p>
+          <h1>学习概览</h1>
           <p>{{ welcomeHint }}</p>
+          <div class="ds-welcome-actions">
+            <button class="primary-button" type="button" :aria-expanded="showRecordForm" aria-controls="dashboard-record-form" @click="toggleRecordForm">
+              <ClipboardPlus :size="17" />
+              {{ showRecordForm ? "收起录入" : "记录成绩" }}
+            </button>
+            <RouterLink class="secondary-button" :to="reviewLink">
+              <BookOpenCheck :size="17" />
+              {{ dueCount ? `今日应复习 · ${dueCount} 题` : "复习错题" }}
+            </RouterLink>
+          </div>
         </div>
-        <div class="ds-welcome-actions">
-          <button class="primary-button" type="button" :aria-expanded="showRecordForm" aria-controls="dashboard-record-form" @click="toggleRecordForm">
-            <ClipboardPlus :size="17" />
-            {{ showRecordForm ? "收起录入" : "记录成绩" }}
-          </button>
-          <RouterLink class="secondary-button" :to="reviewLink">
-            <BookOpenCheck :size="17" />
-            {{ dueCount ? `今日应复习 · ${dueCount} 题` : "复习错题" }}
-          </RouterLink>
-        </div>
+        <StudyWeek :records="store.records" :mistakes="store.mistakes" :subject-id="selectedSubject" :today="todayKey" />
       </div>
     </section>
 
@@ -561,38 +549,26 @@ function onBackupImported(message, warning) {
 
 <style scoped>
 .ds-welcome-block {
-  position: relative;
-  overflow: hidden;
-  padding: 28px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-lg);
-  background: radial-gradient(ellipse at 100% 0%, var(--blue-soft), transparent 65%), var(--surface);
+  padding: clamp(20px, 3vw, 38px);
+  border: 1px solid #284f42;
+  border-radius: 24px;
+  background: #173e33;
+  color: #f4f7eb;
 }
-
-.ds-welcome {
-  position: relative;
-  gap: 24px;
-  align-items: center;
+.ds-welcome { display: grid; grid-template-columns: minmax(0, 1fr) minmax(232px, .72fr); gap: clamp(20px, 4vw, 60px); align-items: center; }
+.ds-welcome h1 { margin: 8px 0; color: #f5f8ec; font-size: clamp(30px, 3.2vw, 45px); font-weight: 650; line-height: 1.2; letter-spacing: -.045em; }
+.welcome-copy { min-width: 0; }
+.ds-welcome .welcome-copy > p { color: #d0e0d3; margin: 0; }
+.ds-welcome .welcome-copy > .eyebrow { color: #d2e5b1; font-weight: 600; font-size: 12px; letter-spacing: .065em; }
+.ds-welcome-actions { margin-top: 20px; gap: 8px; }
+.ds-welcome .ds-welcome-actions .primary-button { background: #dbefb4; color: #17382c; border: 1px solid transparent; box-shadow: none; }
+.ds-welcome .ds-welcome-actions .secondary-button { background: #214a3e; color: #f3f6ea; border: 1px solid #709081; }
+.ds-welcome-actions > * { min-height: 44px; border-radius: 12px; }
+.ds-welcome-block :deep(:focus-visible) { outline: 2px solid #e0f4ac; outline-offset: 3px; }
+@media (hover: hover) {
+  .ds-welcome .ds-welcome-actions .primary-button:hover { background: #eaf7c9; }
+  .ds-welcome .ds-welcome-actions .secondary-button:hover { background: #305d4e; }
 }
-
-.ds-welcome h1 {
-  margin: 10px 0;
-  font-size: clamp(23px, 2.4vw, 32px);
-  line-height: 1.4;
-  letter-spacing: -0.025em;
-  text-wrap: balance;
-}
-
-.ds-welcome .dashboard-greeting {
-  margin-bottom: 4px;
-  color: var(--ink);
-  font-weight: 500;
-}
-
-.ds-welcome-actions {
-  flex-shrink: 0;
-}
-
 .dashboard-filter-row {
   display: flex;
   flex-wrap: wrap;
@@ -659,23 +635,18 @@ function onBackupImported(message, warning) {
   font-size: 12px;
 }
 
-.ds-stats :deep(.ds-stat) {
-  border-top: 3px solid var(--line-strong);
-}
-
-.ds-stats :deep(.ds-stat:first-child) { border-top-color: var(--blue); }
-.ds-stats :deep(.ds-stat:nth-child(2)) { border-top-color: var(--green); }
-.ds-stats :deep(.ds-stat:nth-child(3)) { border-top-color: var(--orange); }
-.ds-stats :deep(.ds-stat-value) { font-variant-numeric: tabular-nums; }
+.ds-stats :deep(.ds-stat) { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
+.ds-stats :deep(.ds-stat-value) { font-variant-numeric: tabular-nums; letter-spacing: -.045em; }
+.ds-stats :deep(.ds-stat-label svg) { color: var(--blue); }
 
 @media (max-width: 1100px) {
-  .ds-welcome { align-items: flex-start; flex-direction: column; }
+
   .dashboard-filter-row { align-items: stretch; flex-direction: column; }
 }
 
 @media (max-width: 600px) {
   .ds-welcome-block { padding: 20px; }
-  .ds-welcome { gap: 16px; }
+  .ds-welcome { grid-template-columns: minmax(0, 1fr); gap: 18px; }
   .ds-welcome-actions { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
   .ds-welcome-actions > * { width: 100%; }
   .dashboard-filter-row { padding: 14px; }

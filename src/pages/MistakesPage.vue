@@ -100,6 +100,16 @@ function onMistakeSaved() {
   sourceRecordId.value = "";
 }
 
+const newMistakePanel = ref(null);
+watch(() => route.query.new, async (value) => {
+  if (route.name !== "mistakes" || value !== "1" || route.query.recordId) return;
+  const { new: consumed, ...query } = route.query;
+  if (await router.replace({ name: "mistakes", query })) return;
+  showForm.value = true;
+  await nextTick();
+  newMistakePanel.value?.scrollIntoView({ block: "start" });
+}, { immediate: true });
+
 /** 知识点在现有数据里承担「章节」的角色，直接从已有错题里归纳 */
 const knowledgePoints = computed(() => {
   const seen = new Map();
@@ -319,9 +329,11 @@ function formatDate(value) {
 
     <ImageSyncQueue />
 
-    <DsSection v-if="showForm" title="新增错题" description="支持图片上传与 AI 解析">
-      <MistakeForm :source-record-id="sourceRecordId" @saved="onMistakeSaved" />
-    </DsSection>
+    <div v-if="showForm" ref="newMistakePanel" class="mistake-form-anchor">
+      <DsSection title="新增错题" description="支持图片上传与 AI 解析">
+        <MistakeForm :source-record-id="sourceRecordId" @saved="onMistakeSaved" />
+      </DsSection>
+    </div>
 
     <!-- 复习列表 -->
     <!-- 数据来自本地 IndexedDB，通常是瞬时读完，但首次打开仍可能有一帧空白，
@@ -394,4 +406,5 @@ function formatDate(value) {
 .mistake-results {
   scroll-margin-block-start: 1rem;
 }
+.mistake-form-anchor { scroll-margin-top: calc(var(--topbar-h) + 16px); }
 </style>

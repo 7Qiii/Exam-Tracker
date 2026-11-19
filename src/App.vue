@@ -42,12 +42,15 @@ const isOnline = ref(typeof navigator === "undefined" ? true : navigator.onLine)
 const globalSearch = ref("");
 const isGlobalSearchOpen = ref(false);
 const searchBoxRef = ref(null);
+const searchLauncher = ref(null);
+const compactSearch = ref(false);
+const searchKeys = /Mac|iPad|iPhone/.test(navigator.platform || "") ? "⌘ K" : "Ctrl K";
 const themeMode = ref("system");
 const themeStorageKey = "exam-tracker-theme-mode";
 // 状态栏颜色跟随解析后的模式，否则安卓/iOS 的状态栏和页面底色永远对不上。
-// 取的是各自 --bg 的值：浅色 #dfe7f0（main.css 的 :root[data-theme="light"]），
-// 深色 #0f141b（design-system.css 的 :root[data-theme="dark"]）。
-const THEME_COLOR = { light: "#dfe7f0", dark: "#0f141b" };
+// 取的是各自 --bg 的值：浅色 #f5f7f3（main.css 的 :root[data-theme="light"]），
+// 深色 #101a18（design-system.css 的 :root[data-theme="dark"]）。
+const THEME_COLOR = { light: "#f5f7f3", dark: "#101a18" };
 let systemThemeQuery = null;
 const signatureStorageKey = "exam-tracker-signature";
 const signatureText = ref("稳住节奏，今天继续推进");
@@ -194,6 +197,21 @@ async function openGlobalResult(item = globalSearchResults.value[0]) {
  */
 function closeGlobalSearch() {
   isGlobalSearchOpen.value = false;
+  compactSearch.value = false;
+}
+
+async function focusGlobalSearch() {
+  compactSearch.value = window.matchMedia("(max-width: 1023px)").matches;
+  isGlobalSearchOpen.value = true;
+  await nextTick();
+  searchBoxRef.value?.querySelector("input")?.focus();
+}
+
+function onSearchShortcut(event) {
+  if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.isComposing ||
+      event.key.toLowerCase() !== "k" || document.querySelector('[aria-modal="true"]')) return;
+  event.preventDefault();
+  focusGlobalSearch();
 }
 
 /**
@@ -206,7 +224,7 @@ function closeGlobalSearch() {
  */
 function onSearchFocusOut(event) {
   const next = event.relatedTarget;
-  if (next && searchBoxRef.value?.contains(next)) return;
+  if (next && (searchBoxRef.value?.contains(next) || searchLauncher.value?.contains(next))) return;
   closeGlobalSearch();
 }
 
@@ -224,7 +242,8 @@ function onSearchKeydown(event) {
   if (event.key === "Escape") {
     if (!isGlobalSearchOpen.value) return;
     event.preventDefault();
-    root.querySelector("input")?.focus();
+    if (compactSearch.value) searchLauncher.value?.focus();
+    else root.querySelector("input")?.focus();
     closeGlobalSearch();
     return;
   }
@@ -247,7 +266,9 @@ function onSearchKeydown(event) {
   items[next].focus();
 }
 
-useDismissable(isGlobalSearchOpen, searchBoxRef, { onClose: closeGlobalSearch, closeOnEscape: false });
+useDismissable(isGlobalSearchOpen, searchBoxRef, {
+  onClose: closeGlobalSearch, closeOnEscape: false, triggerRef: searchLauncher
+});
 
 /* ------------------------------------------------------------------ *
  * iOS「添加到主屏幕」引导
@@ -380,7 +401,7 @@ watch(
   () => route.path,
   () => {
     closeSidebar();
-    isGlobalSearchOpen.value = false;
+    closeGlobalSearch();
     // 换页后把焦点移到正文。
     // 不移动的话焦点会掉回 body：键盘用户按 Tab 得从文档最开头、
     // 也就是侧栏那一长串导航重新走一遍，才够得到刚打开的详情页。
@@ -430,6 +451,7 @@ onMounted(() => {
   window.addEventListener("online", updateOnlineState);
   window.addEventListener("offline", updateOnlineState);
   window.addEventListener("resize", syncSidebarForViewport);
+  window.addEventListener("keydown", onSearchShortcut);
   window.addEventListener("orientationchange", syncSidebarForViewport);
 });
 
@@ -440,6 +462,7 @@ onBeforeUnmount(() => {
   window.removeEventListener("online", updateOnlineState);
   window.removeEventListener("offline", updateOnlineState);
   window.removeEventListener("resize", syncSidebarForViewport);
+  window.removeEventListener("keydown", onSearchShortcut);
   window.removeEventListener("orientationchange", syncSidebarForViewport);
 });
 </script>
@@ -454,13 +477,13 @@ onBeforeUnmount(() => {
       @click="closeSidebar"
     />
 
-    <aside class="sidebar" :class="{ open: isSidebarOpen }">
+    <aside id="app-sidebar" class="sidebar" :class="{ open: isSidebarOpen }">
       <div class="sidebar-head">
         <RouterLink class="brand" to="/" @click="closeSidebar">
-          <span class="brand-mark">SR</span>
+          <img class="brand-mark" src="/icon.svg" alt="" width="36" height="36" />
           <span>
             <strong>Score Record</strong>
-            <small>Study OS</small>
+            <small>学习档案</small>
           </span>
         </RouterLink>
         <button class="drawer-close" type="button" aria-label="关闭导航" @click="closeSidebar">
@@ -469,10 +492,10 @@ onBeforeUnmount(() => {
       </div>
 
       <RouterLink class="brand desktop-brand" to="/">
-        <span class="brand-mark">SR</span>
+        <img class="brand-mark" src="/icon.svg" alt="" width="36" height="36" />
         <span>
           <strong>Score Record</strong>
-          <small>Study OS</small>
+          <small>学习档案</small>
         </span>
       </RouterLink>
 
@@ -519,7 +542,7 @@ onBeforeUnmount(() => {
       </div>
       <header class="topbar">
         <div class="topbar-title">
-          <button class="menu-button" type="button" aria-label="打开导航" @click="toggleSidebar">
+          <button class="menu-button" type="button" aria-label="打开导航" aria-controls="app-sidebar" :aria-expanded="isSidebarOpen" @click="toggleSidebar">
             <Menu :size="20" />
           </button>
           <div>
@@ -531,9 +554,16 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <div class="topbar-tools">
+          <button ref="searchLauncher" class="ghost-button icon-only search-launcher" type="button" aria-label="打开搜索"
+            aria-controls="site-search" :aria-expanded="compactSearch" @click="compactSearch ? closeGlobalSearch() : focusGlobalSearch()">
+            <Search :size="18" />
+          </button>
           <form
             ref="searchBoxRef"
+            id="site-search"
             class="search-box global-search"
+            :class="{ 'is-expanded': compactSearch }"
+            role="search"
             @submit.prevent="openGlobalResult()"
             @keydown="onSearchKeydown"
             @focusout="onSearchFocusOut"
@@ -544,9 +574,11 @@ onBeforeUnmount(() => {
               type="search"
               aria-label="搜索成绩和错题"
               placeholder="搜索成绩、错题或知识点"
+              aria-keyshortcuts="Control+K Meta+K"
               @focus="isGlobalSearchOpen = true"
               @input="isGlobalSearchOpen = true"
             />
+            <kbd class="search-keys" aria-hidden="true">{{ searchKeys }}</kbd>
             <div v-if="isGlobalSearchOpen && globalSearch" class="global-search-popover">
               <!-- @mousedown.prevent 保住输入框的焦点（鼠标路径），
                    @click 让键盘 Enter 也能打开（焦点在按钮上时浏览器发的是 click） -->

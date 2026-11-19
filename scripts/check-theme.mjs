@@ -525,7 +525,7 @@ try {
       `color-scheme 不对：深色 ${expDarkOnDark.applied.colorScheme}，浅色 ${expLightOnLight.applied.colorScheme}`
     );
     check(
-      expDarkOnDark.applied.metaColor === "#0f141b" && expLightOnLight.applied.metaColor === "#dfe7f0",
+      expDarkOnDark.applied.metaColor === "#101a18" && expLightOnLight.applied.metaColor === "#f5f7f3",
       "theme-color 跟着模式走（状态栏颜色不再永远是那个深蓝）",
       `theme-color 不对：深色 ${expDarkOnDark.applied.metaColor}，浅色 ${expLightOnLight.applied.metaColor}`
     );

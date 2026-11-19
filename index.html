@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <!-- theme-color 由下面那段内联脚本按当前主题改写，这里的初值只是脚本没跑起来时的兜底 -->
-    <meta name="theme-color" content="#dfe7f0" />
+    <meta name="theme-color" content="#f5f7f3" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <!-- 主题必须在首屏渲染前定下来。
@@ -32,7 +32,7 @@
           root.dataset.theme = resolved;
           root.style.colorScheme = resolved;
           var meta = document.querySelector('meta[name="theme-color"]');
-          if (meta) meta.setAttribute("content", resolved === "dark" ? "#0f141b" : "#dfe7f0");
+          if (meta) meta.setAttribute("content", resolved === "dark" ? "#101a18" : "#f5f7f3");
         } catch (error) {
           // 隐私模式下访问 localStorage 会抛错：退回浅色，不影响渲染
           root.dataset.theme = "light";
@@ -42,127 +42,60 @@
     <style>
       #app-launch { display: none; }
       :root[data-launching], :root[data-launching] body { overflow: hidden; overscroll-behavior: none; }
-
       :root[data-standalone] #app-launch {
-        position: fixed;
-        inset: 0;
-        z-index: 10000;
-        display: grid;
-        grid-template-rows: 1fr auto;
-        place-items: center;
-        box-sizing: border-box;
-        overflow: auto;
-        padding: max(32px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) max(28px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left));
-        background-color: #dfe7f0;
-        background-image: radial-gradient(ellipse at 50% 35%, #f3f1ff 0%, transparent 62%);
-        color: #253451;
-        font-family: system-ui, -apple-system, "PingFang SC", sans-serif;
-        text-align: center;
-        transition: opacity 320ms ease-out;
-        outline: none;
+        --launch-bg: #f5f7f3; --launch-ink: #162a22; --launch-muted: #4b6258;
+        --launch-accent: #17644e; --launch-button: #174d3e; --launch-button-ink: #fff;
+        display: block; position: fixed; inset: 0; z-index: 10000; overflow: auto;
+        color: var(--launch-ink); background: var(--launch-bg); outline: none; text-align: center;
+        font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", system-ui, sans-serif;
+        transition: opacity 300ms ease-out;
       }
-
-      :root[data-theme="dark"] #app-launch {
-        background-color: #0f141b;
-        background-image: radial-gradient(ellipse at 50% 35%, #24243d 0%, transparent 62%);
-        color: #e8edfa;
+      :root[data-standalone][data-theme="dark"] #app-launch {
+        --launch-bg: #101a18; --launch-ink: #eff6ee; --launch-muted: #b0c1b7;
+        --launch-accent: #b7dfac; --launch-button: #c9eab1; --launch-button-ink: #142e20;
       }
-
-      #app-launch.is-leaving { opacity: 0; }
       #app-launch [hidden] { display: none !important; }
+      #app-launch.is-leaving { opacity: 0; pointer-events: none; }
       #app-launch p, #app-launch h1, #app-launch blockquote { margin: 0; }
-
       #app-launch .launch-brand {
-        display: grid;
-        justify-items: center;
-        gap: 18px;
-        width: min(100%, 520px);
-        padding: 28px 0;
-        animation: launch-brand-in 800ms cubic-bezier(.2, .7, .25, 1) both;
+        position: absolute; top: calc(50% - 100px); inset-inline: max(20px, env(safe-area-inset-left)) max(20px, env(safe-area-inset-right));
+        display: grid; justify-items: center; gap: 9px;
       }
-
-      #app-launch .launch-icon {
-        display: block;
-        width: 88px;
-        height: 88px;
-        border-radius: 22px;
-        background: #ccd8ff url("/icon.svg") center / contain no-repeat;
-        box-shadow: 0 16px 44px rgb(51 61 117 / .18);
+      #app-launch .launch-icon { width: 76px; height: 76px; display: block; margin-bottom: 11px; }
+      #app-launch h1 {
+        font-size: clamp(32px, 5.3vw, 46px); line-height: 1.12; letter-spacing: -.055em; font-weight: 690;
+        animation: launch-brand-in 560ms cubic-bezier(.22,.85,.25,1) both;
       }
-
-      #app-launch .launch-eyebrow {
-        font-size: 11px;
-        font-weight: 650;
-        letter-spacing: .22em;
-        opacity: .65;
+      #app-launch .launch-subtitle { color: var(--launch-muted); font-size: 14px; line-height: 1.6; animation: launch-brand-in 540ms 130ms both; }
+      #app-launch .launch-rule {
+        display: block; height: 2px; width: 38px; margin: 7px 0 3px; border-radius: 1px;
+        background: var(--launch-accent); animation: launch-rule-in 670ms 180ms cubic-bezier(.2,.8,.2,1) both;
       }
-
-      #app-launch h1 { font-size: clamp(28px, 5vw, 42px); line-height: 1.2; letter-spacing: -.035em; font-weight: 750; }
-      #app-launch .launch-subtitle { font-size: clamp(14px, 2.3vw, 17px); line-height: 1.8; opacity: .85; }
-      #app-launch .launch-features { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
-      #app-launch .launch-features span { padding: 7px 12px; border: 1px solid rgb(80 95 145 / .18); border-radius: 99px; font-size: 12px; }
-      :root[data-theme="dark"] #app-launch .launch-features span { border-color: rgb(183 192 237 / .23); }
-
-      #app-launch .launch-chart {
-        display: flex;
-        align-items: end;
-        justify-content: center;
-        gap: 9px;
-        height: 62px;
-        width: 130px;
-        padding-bottom: 10px;
-        margin-top: 8px;
-        border-bottom: 1px solid rgb(117 117 193 / .2);
+      #app-launch .launch-signature { max-width: 34ch; font-size: 15px; font-weight: 570; overflow-wrap: anywhere; animation: launch-brand-in 580ms 240ms both; }
+      #app-launch .launch-footer {
+        position: absolute; inset-inline: 16px; bottom: max(18px, env(safe-area-inset-bottom));
+        display: grid; justify-items: center; gap: 7px;
       }
-
-      #app-launch .launch-chart i {
-        display: block;
-        width: 18px;
-        height: var(--bar-height);
-        border-radius: 6px 6px 3px 3px;
-        background: linear-gradient(#9a89ea, #5369d6);
-        transform-origin: bottom;
-        animation: launch-bar-in 900ms cubic-bezier(.2, .7, .25, 1) var(--bar-delay) both;
+      #app-launch .launch-status, #app-launch .launch-date { color: var(--launch-muted); font-size: 12px; line-height: 1.5; }
+      #app-launch button {
+        min-height: 44px; min-width: 100px; padding: 7px 19px; border: 0; border-radius: 999px;
+        background: var(--launch-button); color: var(--launch-button-ink); font: 600 14px/1.4 system-ui,sans-serif; cursor: pointer;
       }
-
-      #app-launch .launch-signature { max-width: 100%; font-size: clamp(16px, 2.5vw, 20px); line-height: 1.8; font-weight: 550; overflow-wrap: anywhere; }
-      #app-launch .launch-footer { display: grid; justify-items: center; gap: 12px; width: min(100%, 520px); padding-top: 20px; }
-      #app-launch .launch-status { display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 13px; line-height: 1.7; }
-      #app-launch .launch-status::before { content: ""; width: 6px; height: 6px; flex-shrink: 0; border-radius: 50%; background: currentColor; animation: launch-pulse 1400ms ease-in-out infinite; }
-      #app-launch[data-ready] .launch-status::before, #app-launch[data-slow] .launch-status::before { animation: none; }
-      #app-launch .launch-date { font-size: 12px; opacity: .6; line-height: 1.6; }
-      #app-launch button { min-height: 44px; padding: 10px 24px; border: 1px solid rgb(95 107 169 / .35); border-radius: 12px; background: rgb(255 255 255 / .35); color: inherit; font: 600 14px/1.4 system-ui, sans-serif; cursor: pointer; }
-      :root[data-theme="dark"] #app-launch button { background: rgb(255 255 255 / .07); border-color: rgb(183 192 237 / .35); }
-      #app-launch button:focus-visible { outline: 3px solid #8581e8; outline-offset: 4px; }
-
-      @media (max-height: 620px) {
-        #app-launch .launch-brand { gap: 10px; padding: 8px 0; }
-        #app-launch .launch-icon { width: 56px; height: 56px; border-radius: 14px; }
-        #app-launch .launch-chart { display: none; }
-        #app-launch .launch-footer { padding-top: 12px; gap: 8px; }
+      #app-launch button:focus-visible { outline: 3px solid var(--launch-accent); outline-offset: 3px; }
+      @keyframes launch-brand-in { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: translateY(0); } }
+      @keyframes launch-rule-in { from { opacity: 0; transform: scaleX(.12); } to { opacity: 1; transform: scaleX(1); } }
+      @media (max-height: 510px) {
+        #app-launch .launch-brand { position: static; margin: max(16px, env(safe-area-inset-top)) 16px 14px; gap: 5px; }
+        #app-launch .launch-icon { width: 52px; height: 52px; margin: 0; }
+        #app-launch .launch-footer { position: static; padding: 0 16px max(10px, env(safe-area-inset-bottom)); }
       }
-
-      @media (max-height: 480px) and (min-width: 540px) {
-        :root[data-standalone] #app-launch { grid-template-columns: minmax(0, 1.5fr) minmax(160px, 1fr); grid-template-rows: 1fr; gap: 20px; }
-        #app-launch .launch-brand { gap: 8px; padding: 0; }
-        #app-launch .launch-footer { padding-top: 0; }
-      }
-
-      @keyframes launch-brand-in {
-        from { opacity: .25; transform: translateY(12px) scale(.97); }
-        to { opacity: 1; transform: translateY(0) scale(1); }
-      }
-      @keyframes launch-bar-in { from { opacity: 0; transform: scaleY(.12); } to { opacity: 1; transform: scaleY(1); } }
-      @keyframes launch-pulse { 50% { opacity: .25; } }
-
       @media (prefers-reduced-motion: reduce) {
-        :root[data-standalone] #app-launch { transition: none; }
-        #app-launch .launch-brand, #app-launch .launch-chart i, #app-launch .launch-status::before { animation: none; }
+        :root[data-standalone] #app-launch, #app-launch * { animation: none !important; transition: none !important; }
       }
     </style>
     <!-- 用 default 而不是 black-translucent。
          black-translucent 会让状态栏文字变白并浮在内容之上，而这个应用顶部在浅色
-         主题下是浅色的（#dfe7f0 起），白字在上面基本看不见；default 给不透明状态栏
+         主题下是浅色的（#f5f7f3 起），白字在上面基本看不见；default 给不透明状态栏
          + 深色文字，任何主题下都读得清。
          配合下面的 viewport-fit=cover，还要靠 CSS 里的 safe-area-inset-top
          把内容顶下来，否则内容仍然会钻到状态栏底下。 -->
@@ -247,17 +180,10 @@
   <body>
     <section id="app-launch" role="dialog" aria-modal="true" aria-labelledby="launch-title" aria-describedby="launch-subtitle" tabindex="-1">
       <div class="launch-brand">
-        <p class="launch-eyebrow">YOUR STUDY SPACE</p>
-        <span class="launch-icon" aria-hidden="true"></span>
+        <img class="launch-icon" src="/icon.svg" alt="" width="76" height="76" />
         <h1 id="launch-title">Score Record</h1>
         <p id="launch-subtitle" class="launch-subtitle">把每一次练习，变成看得见的进步。</p>
-        <div class="launch-features"><span>成绩追踪</span><span>错题整理</span><span>学习复盘</span></div>
-        <div class="launch-chart" aria-hidden="true">
-          <i style="--bar-height: 20px; --bar-delay: 200ms"></i>
-          <i style="--bar-height: 32px; --bar-delay: 340ms"></i>
-          <i style="--bar-height: 44px; --bar-delay: 480ms"></i>
-          <i style="--bar-height: 58px; --bar-delay: 620ms"></i>
-        </div>
+        <span class="launch-rule" aria-hidden="true"></span>
         <blockquote id="launch-signature" class="launch-signature">稳住节奏，今天继续推进</blockquote>
       </div>
       <div class="launch-footer">

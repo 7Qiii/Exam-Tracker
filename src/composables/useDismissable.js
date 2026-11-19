@@ -19,14 +19,14 @@
  */
 import { onBeforeUnmount, watch } from "vue";
 
-export function useDismissable(isOpen, containerRef, { onClose, closeOnEscape = true } = {}) {
+export function useDismissable(isOpen, containerRef, { onClose, closeOnEscape = true, triggerRef } = {}) {
   let listening = false;
 
   function onPointerDown(event) {
     const root = containerRef.value;
     // 浮层还没渲染出来时不处理，免得把「刚点开」当成「点了外面」
     if (!root) return;
-    if (root.contains(event.target)) return;
+    if (root.contains(event.target) || triggerRef?.value?.contains(event.target)) return;
     onClose?.();
   }
 

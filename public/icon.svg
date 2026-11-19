@@ -1,28 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0.85" y2="1">
-      <stop offset="0" stop-color="#BBD2FF"/>
-      <stop offset="0.5" stop-color="#D0C6FF"/>
-      <stop offset="1" stop-color="#E8CBFF"/>
-    </linearGradient>
-    <linearGradient id="bar" x1="0" y1="1" x2="0.4" y2="0">
-      <stop offset="0" stop-color="#2B47EE"/>
-      <stop offset="1" stop-color="#8B5CF6"/>
-    </linearGradient>
-    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.55"/>
-      <stop offset="0.42" stop-color="#FFFFFF" stop-opacity="0"/>
-    </linearGradient>
-    <filter id="soft" x="-30%" y="-30%" width="160%" height="160%">
-      <feDropShadow dx="0" dy="8" stdDeviation="11" flood-color="#3A3FA8" flood-opacity="0.2"/>
-    </filter>
-  </defs>
-  <rect width="512" height="512" rx="96" fill="#CCD8FF"/>
-  <rect width="512" height="512" rx="96" fill="url(#bg)"/>
-  <g filter="url(#soft)">
-    <rect x="128" y="280" width="64" height="96" rx="32" fill="url(#bar)"/>
-    <rect x="224" y="216" width="64" height="160" rx="32" fill="url(#bar)"/>
-    <rect x="320" y="152" width="64" height="224" rx="32" fill="url(#bar)"/>
-  </g>
-  <rect width="512" height="512" rx="96" fill="url(#gloss)"/>
+  <rect width="512" height="512" rx="96" fill="#143e35"/>
+  <path fill="#f4f7df" d="M112 171c0-8 7-12 14-9l109 46c8 3 13 11 13 20v132c0 6-5 9-10 7l-110-47c-10-4-16-13-16-24z"/>
+  <path fill="#8ecab0" d="M264 224c0-8 4-14 11-18l85-42v126c0 10-4 17-13 22l-83 43z"/>
+  <path fill="#d7f4a6" d="M285 167c0-7 4-13 11-17l87-44c5-3 11 1 11 7v32l-109 56z"/>
 </svg>

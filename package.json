@@ -50,6 +50,7 @@
     "vue-router": "^4.6.4"
   },
   "devDependencies": {
+    "@resvg/resvg-js": "^2.6.2",
     "fake-indexeddb": "^6.2.8",
     "playwright": "1.65.0"
   }

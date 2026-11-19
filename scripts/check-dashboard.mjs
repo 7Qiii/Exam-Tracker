@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
-import { existsSync } from "node:fs";
+import { chromium, findBrowser } from "./lib/browser.mjs";
+import { readFile } from "node:fs/promises";
 import { createServer } from "vite";
 import vue from "@vitejs/plugin-vue";
 import { isInDateRange, localDateKey } from "../src/utils/dateRange.js";
@@ -22,16 +22,7 @@ if (originalTimezone === undefined) delete process.env.TZ;
 else process.env.TZ = originalTimezone;
 console.log("PASS local date boundaries in two timezones");
 
-let chromium;
-for (const base of [import.meta.url, "C:/Users/Administrator/.workbuddy-ai/binaries/node/workspace/package.json"]) {
-  try { chromium = createRequire(base)("playwright-core").chromium; break; } catch { /* Try the bundled runtime. */ }
-}
-assert.ok(chromium, "playwright-core is required for UI checks");
-const executablePath = [
-  "C:/Program Files/Google/Chrome/Application/chrome.exe",
-  "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"
-].find(existsSync);
-assert.ok(executablePath, "Chrome or Edge is required for UI checks");
+const executablePath = findBrowser();
 
 // Use a separate origin and in-memory Pinia fixtures; never touch the user's database.
 const server = await createServer({
@@ -73,6 +64,12 @@ try {
   });
   await page.waitForFunction(() => document.querySelectorAll(".ds-record-card").length === 2);
   assert.equal(await page.locator(".ds-stat-value").nth(3).innerText(), "3天");
+  const days = page.getByRole("group", { name: "选择日期" }).getByRole("button");
+  assert.equal(await days.count(), 7);
+  assert.match(await days.last().getAttribute("aria-label"), /1 条成绩，0 道错题/);
+  await days.nth(4).click();
+  assert.match(await page.locator(".study-week [aria-live]").innerText(), /0 条成绩 · 1 道新增错题/);
+  assert.equal(await days.nth(4).getAttribute("aria-pressed"), "true");
   await page.locator(".chart-status").first().waitFor();
   assert.equal(await page.locator(".chart-box canvas").count(), 0, "Charts stay deferred below the viewport");
   await page.locator(".chart-grid").scrollIntoViewIfNeeded();
@@ -90,6 +87,7 @@ try {
   await page.locator(".dashboard-filter select").selectOption("english1");
   await page.waitForFunction(() => document.querySelectorAll(".ds-record-card").length === 1);
   await page.waitForFunction(() => window.chartOptions()[0]?.series[0].data.length === 1);
+  assert.match(await page.locator(".study-week [aria-live]").innerText(), /0 条成绩 · 0 道新增错题/);
   assert.equal(await page.locator(".ds-stat-value").nth(2).innerText(), "0道");
   await page.locator(".dashboard-filter select").selectOption("politics");
   await page.waitForSelector(".dashboard-page .ds-empty");
@@ -99,6 +97,28 @@ try {
   await page.getByRole("button", { name: "全部", exact: true }).click();
   await page.waitForFunction(() => window.chartOptions()[0]?.series[0].data.length === 2);
   assert.equal(await page.locator(".ds-record-card").count(), 2);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const launcher = page.getByRole("button", { name: "打开搜索" });
+  const search = page.getByRole("searchbox", { name: "搜索成绩和错题" });
+  await launcher.click();
+  assert.ok(await search.isVisible());
+  await launcher.click();
+  assert.ok(await search.isHidden());
+  await page.keyboard.press("Control+k");
+  await search.fill("mathematics");
+  await search.press("ArrowDown");
+  assert.match(await page.locator(":focus").innerText(), /mathematics/i);
+  await page.keyboard.press("Escape");
+  assert.ok(await search.isHidden());
+  assert.equal(await launcher.evaluate((el) => document.activeElement === el), true);
+
+  const manifest = JSON.parse(await readFile(new URL("../public/manifest.webmanifest", import.meta.url), "utf8"));
+  for (const shortcut of manifest.shortcuts) {
+    await page.goto(new URL(shortcut.url, page.url()).href);
+    await page.getByRole("heading", { name: shortcut.name, exact: true }).waitFor();
+    await page.waitForFunction(() => !location.hash.includes("new=1"));
+  }
+  console.log("PASS daily activity counts, subject scoping, narrow-screen search, keyboard focus and both home-screen shortcuts");
   assert.deepEqual(errors, []);
   console.log("PASS subject filters, empty state, chart disposal and recreation, all-time range");
 } finally {

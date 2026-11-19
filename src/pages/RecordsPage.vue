@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from "vue";
-import { RouterLink, useRouter } from "vue-router";
+import { RouterLink, useRoute, useRouter } from "vue-router";
 import {
   AlertTriangle,
   ArrowDownUp,
@@ -55,6 +55,7 @@ const HEALTH_IGNORE_KEY = "exam-tracker-ignored-health-issues";
 const store = useTrackerStore();
 const { confirm } = useConfirm();
 const router = useRouter();
+const route = useRoute();
 const page = ref(1);
 const pageSize = 8;
 const compositePage = ref(1);
@@ -378,6 +379,13 @@ function startCreate() {
   showForm.value = true;
   revealRecordForm();
 }
+
+watch(() => route.query.new, (value) => {
+  if (route.name !== "records" || value !== "1") return;
+  const { new: consumed, ...query } = route.query;
+  router.replace({ name: "records", query });
+  if (!showForm.value) startCreate();
+}, { immediate: true });
 
 function startEdit(record) {
   if (!record?.id || isRecordActionWorking(record, "delete")) return;

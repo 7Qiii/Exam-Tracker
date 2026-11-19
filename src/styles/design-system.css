@@ -15,27 +15,28 @@
 /* --------------------------------------------------------------------------
    1. Tokens
    -------------------------------------------------------------------------- */
-:root {
+:root,
+:root[data-theme="light"] {
   color-scheme: light;
 
   /* 背景与表面 */
-  --bg: #f4f6f9;
+  --bg: #f5f7f3;
   --surface: #ffffff;
-  --surface-soft: #f7f8fa;
-  --surface-sunken: #eef1f5;
+  --surface-soft: #f0f4ef;
+  --surface-sunken: #e9efe8;
 
   /* 文字 */
-  --ink: #14181f;
-  --muted: #6b7280;
-  --muted-soft: #98a0ad;
+  --ink: #172c24;
+  --muted: #516459;
+  --muted-soft: #617167;
 
   /* 线条 */
-  --line: #e6e8ec;
-  --line-strong: #d5d9e0;
+  --line: #dce4db;
+  --line-strong: #bccbbe;
 
   /* 功能色 */
-  --blue: #2f6fed;
-  --blue-soft: #eaf1ff;
+  --blue: #17644f;
+  --blue-soft: #e1efe4;
   --green: #16a34a;
   --green-soft: #e8f7ee;
   --orange: #e08700;
@@ -50,13 +51,13 @@
      （当文字/图标色很好用），但拿它当按钮底再压白字就只有 2.5:1，读不清。
      这两个 token 在两种主题下都保持足够深，白字恒过 WCAG AA（4.5:1）。
      深色主题故意不覆盖它们：填充色不该随主题变浅。 */
-  --blue-fill: #2f6fed;
+  --blue-fill: #175542;
   --red-fill: #dc2626;
 
   /* 圆角 */
-  --r-sm: 6px;
-  --r-md: 10px;
-  --r-lg: 14px;
+  --r-sm: 9px;
+  --r-md: 13px;
+  --r-lg: 18px;
   --r-pill: 999px;
   --radius: var(--r-md);
 
@@ -92,20 +93,20 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
 
-  --bg: #0f141b;
-  --surface: #171d26;
-  --surface-soft: #1c232d;
-  --surface-sunken: #121820;
+  --bg: #101a18;
+  --surface: #18251f;
+  --surface-soft: #203029;
+  --surface-sunken: #14211b;
 
-  --ink: #eef2f7;
-  --muted: #9aa4b2;
-  --muted-soft: #7c8695;
+  --ink: #edf5ee;
+  --muted: #b0c1b7;
+  --muted-soft: #98aaa0;
 
   --line: rgba(255, 255, 255, 0.1);
   --line-strong: rgba(255, 255, 255, 0.18);
 
-  --blue: #5aa7ff;
-  --blue-soft: rgba(90, 167, 255, 0.14);
+  --blue: #9dddb8;
+  --blue-soft: #263e32;
   --green: #3ed68f;
   --green-soft: rgba(62, 214, 143, 0.14);
   --orange: #ffb452;
@@ -142,7 +143,7 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-:root[data-theme="dark"] body,
+:root[data-theme] body,
 body {
   background: var(--bg);
 }
@@ -232,30 +233,17 @@ p.topbar-heading {
   color: var(--ink);
 }
 
-.brand-mark {
-  width: 32px;
-  height: 32px;
-  border-radius: var(--r-sm);
-  background: linear-gradient(135deg, #2b47ee, #8b5cf6);
-  color: #ffffff;
-  font-size: 13px;
-  font-weight: 800;
+.brand-mark,
+:root[data-theme] .brand-mark {
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  display: block;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
   box-shadow: none;
 }
-
-/* 品牌色和主屏幕图标统一：图标是浅底 + 靛蓝→紫的上升条形，侧栏标记直接取
-   条形那段颜色，两边才像同一个东西（以前浅色下是近黑 #1d1d1f、深色下是
-   --blue-fill，本身就不一致）。
-   两个主题都要显式写一遍，而且必须待在 design-system.css 里 —— main.css
-   也有 :root[data-theme="light"|"dark"] .brand-mark，特异度同样是 (0,2,0)，
-   只有靠「design-system 最后加载」才压得过。漏写哪个主题，那个主题就会
-   退回 main.css 的近黑 / 浅灰。 */
-:root[data-theme="light"] .brand-mark,
-:root[data-theme="dark"] .brand-mark {
-  background: linear-gradient(135deg, #2b47ee, #8b5cf6);
-  color: #ffffff;
-}
-
 .sidebar-section-label {
   margin: var(--sp-4) 8px var(--sp-1);
   color: var(--muted-soft);
@@ -2866,4 +2854,39 @@ tbody tr.is-selected {
  * ------------------------------------------------------------------ */
 body {
   padding-top: env(safe-area-inset-top, 0px);
+}
+
+
+/* Shared navigation and input feedback, including touch and keyboard users. */
+.topbar-tools .search-launcher { display: none; }
+.search-keys { white-space: nowrap; color: var(--muted); font: 500 11px/1.4 system-ui, sans-serif; }
+@media (max-width: 1023px) {
+  .topbar-tools > .search-launcher { display: inline-grid; place-items: center; }
+  .topbar-tools > .global-search, .topbar-tools .search-keys { display: none; }
+  .topbar-tools > .global-search.is-expanded {
+    position: absolute; display: flex; inset-inline: 12px; top: calc(100% + 4px);
+    width: auto; max-width: none; min-height: 46px; padding: 0 14px;
+    z-index: 6; margin: 0; background: var(--surface); box-shadow: var(--shadow-md);
+  }
+}
+:root[data-theme] .nav-item.router-link-active,
+:root[data-theme] .bottom-nav-item.router-link-active {
+  color: var(--blue);
+  background: var(--blue-soft);
+  box-shadow: none;
+  font-weight: 650;
+}
+:root[data-theme] .nav-item { border-radius: var(--r-md); }
+:root[data-theme] .search-box { background: var(--surface-soft); border-color: var(--line); }
+:root[data-theme] :is(button, a, input, select, textarea):focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 3px;
+}
+@media (pointer: coarse) {
+  .review-status-switch button, .review-toolbar-nav button, .search-launcher,
+  .ds-welcome-actions > *, .topbar .icon-only, .review-card-side .compact { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .nav-item, .bottom-nav-item, .primary-button, .secondary-button, .review-card,
+  .ds-record-card, .ds-welcome-actions > * { transition: none; }
 }

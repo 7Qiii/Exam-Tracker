@@ -82,6 +82,8 @@ Vercel 使用根目录部署：
 
 ## iPad 主屏幕与独立 App 工程
 
+- 主屏幕、启动画面和侧栏共用 `public/icon.svg` 的翻页图标。修改图稿后运行 `npm run gen:icons` 和 `npm run gen:splash`，即可生成各平台图标及 25 种尺寸的深浅两套 iOS 启动图。
+- 首页可逐日点选近 7 天的成绩和新增错题，科目筛选对图表也生效。在桌面或连接键盘的 iPad 上按 ⌘K 或 Ctrl+K 可搜索，使用方向键选结果、回车打开、Esc 收起。
 - 网页 App 冷启动时，iPadOS 先显示静态启动图，随后网页播放 Score Record 入场动画。通过 `npm run build` 和 `npm run check:pwa` 验证构建产物。真机验收时，联网打开主屏幕图标一次，再从 App 切换器关闭并重开。
 - Vue 在首路由和本机档案渲染完成，或档案读取错误界面出现后，向 `document` 发送一次 `score-record:launch-ready`。后续的 iOS 容器可以在页面初始化前监听这个事件，用它交接启动画面，并保留超时退场。
 - iPad / iPhone 原生工程由独立仓库维护。[ScoreRecordApp](https://github.com/7Qiii/ScoreRecordApp)

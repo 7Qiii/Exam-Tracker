@@ -192,9 +192,9 @@ check(
   "读不到 body 的计算背景色"
 );
 
-/** 取一张图的真实像素尺寸 + 若干个采样点的颜色（用来证明它是一块纯色）。 */
-const probePng = (href) =>
-  page.evaluate(async (url) => {
+/** 读取实际尺寸、背景和图标所在位置，验证系统首帧与网页首帧衔接。 */
+const probePng = (href, ratio) =>
+  page.evaluate(async ({ url, ratio }) => {
     const blob = await (await fetch(url)).blob();
     const objectUrl = URL.createObjectURL(blob);
     const img = await new Promise((res) => {
@@ -216,13 +216,11 @@ const probePng = (href) =>
       const [r, g, b] = ctx.getImageData(x, y, 1, 1).data;
       return `#${[r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
     };
-    // 3×3 采样：正中间那一点能抓到「有人在启动屏中间放了个 logo」这种回归。
-    const points = [0.25, 0.5, 0.75].flatMap((fy) =>
-      [0.25, 0.5, 0.75].map((fx) => hex(Math.floor(img.naturalWidth * fx), Math.floor(img.naturalHeight * fy)))
-    );
+    const background = hex(1, 1);
+    const logo = hex(Math.floor(img.naturalWidth / 2), Math.floor(img.naturalHeight / 2 - 94 * ratio));
     URL.revokeObjectURL(objectUrl);
-    return { w: img.naturalWidth, h: img.naturalHeight, colors: [...new Set(points)] };
-  }, href);
+    return { w: img.naturalWidth, h: img.naturalHeight, background, logo };
+  }, { url: href, ratio });
 
 // 和生成器的清单对答案。index.html 里的 link 是贴上去的，机型列表在
 // public/splash/screens.json 里，两边会漂移，所以要逐档比。
@@ -295,17 +293,15 @@ if (existsSync(screensPath)) {
         results.push(`${mode} 没有 link`);
         continue;
       }
-      const probe = await probePng(href);
+      const ratio = Number(screen.media.match(/device-pixel-ratio:\s*(\d+)/)?.[1]);
+      const probe = await probePng(href, ratio);
       if (!probe) {
         results.push(`${mode} 取不到`);
         continue;
       }
       if (probe.w !== w || probe.h !== h) results.push(`${mode} 尺寸 ${probe.w}×${probe.h}≠${w}×${h}`);
-      // 纯色：9 个采样点必须同色，否则说明有人在启动屏上画了东西
-      if (probe.colors.length !== 1) results.push(`${mode} 不是纯色（${probe.colors.join("/")}）`);
-      else if (probe.colors[0] !== APP_BG[mode]) {
-        results.push(`${mode} 底色 ${probe.colors[0]}≠首屏 ${APP_BG[mode]}`);
-      }
+      if (probe.background !== APP_BG[mode]) results.push(`${mode} 底色与首屏不符`);
+      if (probe.logo !== manifest.background_color) results.push(`${mode} 启动标识位置或颜色不符`);
     }
     check(results.length === 0, `${screen.pixels} ${screen.note} 尺寸与底色都对`, results.join("；"));
   }
@@ -438,9 +434,9 @@ await reduced.launch.waitFor({ state: "visible", timeout: 1500 });
 const reducedStyles = await reduced.launch.evaluate((el) => ({
   background: getComputedStyle(el).backgroundColor,
   transition: getComputedStyle(el).transitionProperty,
-  animation: getComputedStyle(el.firstElementChild).animationName
+  animation: getComputedStyle(el.querySelector("h1")).animationName
 }));
-check(reducedStyles.background === "rgb(15, 20, 27)" && reducedStyles.transition === "none" && reducedStyles.animation === "none",
+check(reducedStyles.background === "rgb(16, 26, 24)" && reducedStyles.transition === "none" && reducedStyles.animation === "none",
   "横屏深色、减少动态效果时显示静态品牌画面", JSON.stringify(reducedStyles));
 await reduced.page.locator("#launch-retry").waitFor({ state: "visible", timeout: 9000 });
 check(await reduced.launch.isVisible() && !(await reduced.page.locator("#app[data-v-app]").count()), "应用入口加载失败时保留启动内容，避免空白页");
