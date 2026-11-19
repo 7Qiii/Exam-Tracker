@@ -1,8 +1,11 @@
 import { paperGroupName, parsePaperIdentity } from "../utils/paperIdentity.js";
 export { paperGroupName } from "../utils/paperIdentity.js";
-// 带 .js 后缀：scripts/test-paper-group.mjs 直接用 node 加载这个文件，
-// 裸模块路径在 Node 的 ESM 里解析不了（Vite 能，Node 不能）。
-import { readingCellText, stripNoteMeta } from "../utils/recordDisplay.js";
+import { recordTitle } from "../utils/recordDisplay.js";
+import { byId } from "../utils/sorting.js";
+import {
+  exportAverageValues, exportFieldValue, exportScoreEligibility, formatExportValue,
+  groupExportSubjects, orderedExportRecords, scoreExportTotals
+} from "../utils/scoreExport.js";
 
 export const exportColumnGroups = [
   {
@@ -24,7 +27,8 @@ export const exportColumnGroups = [
       { id: "scoreText", label: "分数", width: 14 },
       { id: "score", label: "得分", width: 12 },
       { id: "fullScore", label: "满分", width: 12 },
-      { id: "rate", label: "得分率", width: 12 }
+      { id: "rate", label: "得分率", width: 12 },
+      { id: "counted", label: "计分状态", width: 18 }
     ]
   },
   {
@@ -61,6 +65,7 @@ export const exportMatrixFieldOptions = [
   { id: "score", label: "得分", width: 10 },
   { id: "fullScore", label: "满分", width: 10 },
   { id: "rate", label: "得分率", width: 10 },
+  { id: "counted", label: "计分状态", width: 18 },
   { id: "date", label: "日期", width: 12 },
   { id: "duration", label: "用时", width: 12 },
   { id: "note", label: "备注", width: 22 }
@@ -77,21 +82,7 @@ function naturalCompare(a, b) {
   return String(a ?? "").localeCompare(String(b ?? ""), "zh-Hans-CN", { numeric: true, sensitivity: "base" });
 }
 
-/**
- * 把成绩摊成「一列一套卷子」的矩阵。预览和真正的 Excel 导出都调用它，
- * 保证所见即所得。
- *
- * 返回：
- *   fields  实际使用的子字段（按 exportMatrixFieldOptions 顺序）
- *   groups  每个卷子组，span = 该组占多少列
- *   rows    [{ index, cells: [{ fieldId, groupKey, text, value }] }]，cells 顺序与 groups 展开一致
- *   average 平均行，结构与 rows 相同（无数据时为 null）
- */
-export function buildExportMatrix({ records = [], subjects = [], fields = defaultMatrixFields, mergeYears = false } = {}) {
-  const subjectMap = new Map(subjects.map((subject) => [subject.id, subject]));
-  const picked = exportMatrixFieldOptions.filter((field) => fields.includes(field.id));
-  const usedFields = picked.length ? picked : exportMatrixFieldOptions.filter((field) => defaultMatrixFields.includes(field.id));
-
+export function groupMatrixPapers(records, subjectMap, mergeYears) {
   const groupMap = new Map();
   records.forEach((record) => {
     const subject = subjectMap.get(record.subjectId);
@@ -109,7 +100,7 @@ export function buildExportMatrix({ records = [], subjects = [], fields = defaul
     groupMap.get(key).records.push(record);
   });
 
-  const groups = [...groupMap.values()]
+  return [...groupMap.values()]
     .sort((a, b) => naturalCompare(a.subjectName, b.subjectName) || naturalCompare(a.label, b.label))
     .map((group) => {
       group.records.sort(
@@ -118,101 +109,46 @@ export function buildExportMatrix({ records = [], subjects = [], fields = defaul
           (parsePaperIdentity(paperGroupSource(a)).sequence ?? -1) - (parsePaperIdentity(paperGroupSource(b)).sequence ?? -1) ||
           naturalCompare(recordTitle(a), recordTitle(b)) ||
           String(a.date || "").localeCompare(String(b.date || "")) ||
-          String(a.createdAt || "").localeCompare(String(b.createdAt || ""))
+          String(a.createdAt || "").localeCompare(String(b.createdAt || "")) || byId(a, b)
       );
-      return { ...group, span: usedFields.length };
+      return group;
     });
+}
 
-  const rowCount = groups.reduce((max, group) => Math.max(max, group.records.length), 0);
+export function buildExportMatrix({
+  records = [], subjects = [], fields = defaultMatrixFields, mergeYears = false,
+  included = exportScoreEligibility(records), rowLimit = Infinity, groupLimit = Infinity
+} = {}) {
+  const subjectMap = new Map(subjects.map(subject => [subject.id, subject]));
+  const picked = exportMatrixFieldOptions.filter(field => fields.includes(field.id));
+  const usedFields = picked.length ? picked : exportMatrixFieldOptions.filter(field => defaultMatrixFields.includes(field.id));
+  const allGroups = groupMatrixPapers(records, subjectMap, mergeYears);
+  const rowCount = allGroups.reduce((max, group) => Math.max(max, group.records.length), 0);
+  if (groupLimit === Infinity && 1 + allGroups.length * usedFields.length > 16384) {
+    throw new Error("当前分列超过 Excel 的列数上限，请按科目分表、减少字段或使用明细行。");
+  }
+  if (rowLimit === Infinity && rowCount + 3 > 1048576) {
+    throw new Error("单个工作表超过 Excel 的行数上限，请缩小日期范围。");
+  }
+  const groups = allGroups.slice(0, groupLimit).map(group => ({ ...group, span: usedFields.length }));
   const rows = [];
-  for (let index = 0; index < rowCount; index += 1) {
-    const cells = [];
-    groups.forEach((group) => {
+  for (let index = 0; index < Math.min(rowCount, rowLimit); index++) {
+    const cells = groups.flatMap(group => usedFields.map(field => {
       const record = group.records[index];
-      usedFields.forEach((field) => {
-        cells.push({
-          fieldId: field.id,
-          groupKey: group.key,
-          text: record ? matrixCellText(field.id, record) : "",
-          value: record ? matrixCellValue(field.id, record) : null
-        });
-      });
-    });
+      const value = record ? exportFieldValue(field.id, record, subjectMap, included) : null;
+      return { fieldId: field.id, groupKey: group.key, value, text: formatExportValue(field.id, value) };
+    }));
     rows.push({ key: `matrix-row-${index}`, index: index + 1, cells });
   }
-
-  return { fields: usedFields, groups, rows, average: buildMatrixAverage(groups, usedFields) };
-}
-
-function buildMatrixAverage(groups, usedFields) {
-  if (!groups.length) return null;
-  const cells = [];
-  groups.forEach((group) => {
-    const scored = group.records.filter((record) => numberOrZero(record.fullScore) > 0);
-    const totalScore = scored.reduce((sum, record) => sum + numberOrZero(record.score), 0);
-    const totalFullScore = scored.reduce((sum, record) => sum + numberOrZero(record.fullScore), 0);
-    const divisor = scored.length || group.records.length;
-    const avgScore = divisor ? totalScore / divisor : 0;
-    const avgFullScore = divisor ? totalFullScore / divisor : 0;
-    const avgRate = totalFullScore ? totalScore / totalFullScore : 0;
-
-    usedFields.forEach((field) => {
-      let text = "";
-      if (field.id === "record") text = "平均分";
-      else if (field.id === "score") text = formatScoreNumber(avgScore);
-      else if (field.id === "fullScore") text = formatScoreNumber(avgFullScore);
-      else if (field.id === "rate") text = totalFullScore ? `${Math.round(avgRate * 100)}%` : "—";
-      else if (field.id === "scoreText") text = `${formatScoreNumber(avgScore)} / ${formatScoreNumber(avgFullScore)}`;
-      else if (field.id === "note") text = `${group.records.length} 条`;
-      cells.push({ fieldId: field.id, groupKey: group.key, text, value: null });
+  const cells = groups.flatMap(group => {
+    const average = exportAverageValues(group.records, included);
+    return usedFields.map(field => {
+      const value = average[field.id] ?? null;
+      return { fieldId: field.id, groupKey: group.key, value, text: formatExportValue(field.id, value) };
     });
   });
-  return { key: "matrix-average", index: null, cells };
-}
-
-function matrixCellText(fieldId, record) {
-  switch (fieldId) {
-    case "record":
-      return recordTitle(record);
-    case "scoreText":
-      return `${formatScoreNumber(record.score)} / ${formatScoreNumber(record.fullScore)}`;
-    case "score":
-      return formatScoreNumber(record.score);
-    case "fullScore":
-      return formatScoreNumber(record.fullScore);
-    case "rate": {
-      const full = numberOrZero(record.fullScore);
-      return full ? `${Math.round((numberOrZero(record.score) / full) * 100)}%` : "—";
-    }
-    case "date":
-      return record.date || "";
-    case "duration":
-      return formatDurationValue(record.durationMinutes);
-    case "reading":
-      return readingCellText(record);
-    case "note":
-      return stripNoteMeta(record.note);
-    default:
-      return "";
-  }
-}
-
-function matrixCellValue(fieldId, record) {
-  if (fieldId === "score") return numberOrZero(record.score);
-  if (fieldId === "fullScore") return numberOrZero(record.fullScore);
-  if (fieldId === "rate") {
-    const full = numberOrZero(record.fullScore);
-    return full ? numberOrZero(record.score) / full : null;
-  }
-  return null;
-}
-
-function formatDurationValue(value) {
-  const minutes = Number(value);
-  if (!Number.isFinite(minutes) || minutes <= 0) return "";
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
-  return hours ? `${hours}小时${rest ? `${rest}分钟` : ""}` : `${minutes}分钟`;
+  return { fields: usedFields, groups, groupCount: allGroups.length, rows, rowCount,
+    average: groups.length ? { key: "matrix-average", index: null, cells } : null };
 }
 
 export const exportThemeOptions = [
@@ -222,7 +158,7 @@ export const exportThemeOptions = [
   { id: "graphite", label: "石墨灰", header: "344054", accent: "E4E7EC", stripe: "F8F9FB" }
 ];
 
-export async function exportRecordsToExcel({
+export async function buildScoreWorkbook({
   records = [],
   subjects = [],
   columns = exportColumnOptions.map((column) => column.id),
@@ -231,7 +167,7 @@ export async function exportRecordsToExcel({
   matrixFields = defaultMatrixFields,
   mergeYears = false,
   theme = "ocean",
-  filename = "成绩导出",
+  order = "name",
   includeSummary = false
 } = {}) {
   const ExcelJS = (await import("exceljs")).default;
@@ -240,10 +176,10 @@ export async function exportRecordsToExcel({
   const subjectMap = new Map(subjects.map((subject) => [subject.id, subject]));
   const selectedColumns = exportColumnOptions.filter((column) => columns.includes(column.id));
   const isMatrix = layout === "matrix";
-  const safeRecords = isMatrix
-    ? [...records]
-    : [...records].sort((a, b) => compareExportRecordsByName(a, b, subjectMap));
-
+  const safeRecords = orderedExportRecords(records, order, subjectMap);
+  const included = exportScoreEligibility(safeRecords);
+  if (!isMatrix && !selectedColumns.length) throw new Error("请至少选择一个导出字段。");
+  workbook.calcProperties.fullCalcOnLoad = true;
   workbook.creator = "Score Record";
   workbook.created = new Date();
   workbook.modified = new Date();
@@ -251,65 +187,88 @@ export async function exportRecordsToExcel({
 
   let groups =
     sheetMode === "subject"
-      ? groupRecordsBySubject(safeRecords, subjectMap)
+      ? groupExportSubjects(safeRecords, subjectMap)
       : [{ name: "成绩明细", records: safeRecords }];
   if (!groups.length) groups = [{ name: "成绩明细", records: [] }];
 
   groups.forEach((group) => {
+    const name = normalizeSheetName(group.name, workbook, includeSummary ? ["导出概览"] : []);
     if (isMatrix) {
-      addMatrixSheet(workbook, group.name, group.records, subjectMap, matrixFields, themeConfig, mergeYears);
+      addMatrixSheet(workbook, name, group.records, subjectMap, matrixFields, themeConfig, mergeYears, included);
     } else {
-      addRecordSheet(workbook, group.name, group.records, subjectMap, selectedColumns, themeConfig);
+      addRecordSheet(workbook, name, group.records, subjectMap, selectedColumns, themeConfig, included);
     }
   });
 
-  if (includeSummary) addSummarySheet(workbook, safeRecords, themeConfig);
+  if (includeSummary) addSummarySheet(workbook, safeRecords, subjectMap, included, themeConfig);
+  return workbook;
+}
 
+export async function prepareScoreFile(options = {}) {
+  const workbook = await buildScoreWorkbook(options);
   const buffer = await workbook.xlsx.writeBuffer();
-  downloadBuffer(buffer, `${normalizeFilename(filename)}.xlsx`);
+  return new File([buffer], normalizeFilename(options.filename) + ".xlsx",
+    { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
 }
 
-function addSummarySheet(workbook, records, theme) {
+export async function exportRecordsToExcel(options) {
+  downloadScoreFile(await prepareScoreFile(options));
+}
+
+function addSummarySheet(workbook, records, subjectMap, included, theme) {
   const sheet = workbook.addWorksheet("导出概览");
-  const scoredRecords = records.filter((record) => Number(record.fullScore) > 0);
-  const totalScore = scoredRecords.reduce((sum, record) => sum + numberOrZero(record.score), 0);
-  const totalFullScore = scoredRecords.reduce((sum, record) => sum + numberOrZero(record.fullScore), 0);
-  const averageRate = totalFullScore ? totalScore / totalFullScore : 0;
-  const subjectCount = new Set(records.map((record) => record.subjectId)).size;
-
-  sheet.columns = [
-    { header: "项目", key: "label", width: 22 },
-    { header: "数值", key: "value", width: 32 }
-  ];
+  sheet.columns = [22, 14, 14, 14, 14, 16, 18].map(width => ({ width }));
+  const total = scoreExportTotals(records, included);
+  const groups = groupExportSubjects(records, subjectMap);
+  const now = new Date();
+  const localTime = new Date(now.getTime() - now.getTimezoneOffset() * 60000);
   sheet.addRows([
-    { label: "导出时间", value: new Date().toLocaleString("zh-CN") },
-    { label: "成绩记录", value: records.length },
-    { label: "科目数量", value: subjectCount },
-    { label: "累计得分", value: totalScore },
-    { label: "累计满分", value: totalFullScore },
-    { label: "总体得分率", value: averageRate }
+    ["项目", "数值"], ["导出时间（本地）", localTime], ["成绩记录", records.length], ["科目数量", groups.length],
+    ["累计得分", total.count ? total.score : null], ["累计满分", total.count ? total.full : null],
+    ["总体得分率", total.rate], ["计分记录", total.count], ["来源重叠的合成成绩", total.overlap],
+    ["缺少有效分数", total.unscored]
   ]);
-  styleHeader(sheet.getRow(1), theme.header);
-  sheet.getCell("B2").numFmt = "@";
+  sheet.getCell("B2").numFmt = "yyyy-mm-dd hh:mm";
+  sheet.getColumn(2).width = 21;
   sheet.getCell("B7").numFmt = "0.0%";
+  styleHeader(sheet.getRow(1), theme.header);
+  sheet.addRow([]);
+  const header = sheet.addRow(["科目", "明细条数", "计分条数", "累计得分", "累计满分", "加权得分率", "计分记录用时"]);
+  styleHeader(header, theme.header);
+  const writeTotals = (name, stats) => {
+    const row = sheet.addRow([name, stats.rows, stats.count, stats.count ? stats.score : null,
+      stats.count ? stats.full : null, stats.rate, stats.minutes === null ? null : stats.minutes / 1440]);
+    row.getCell(6).numFmt = "0.0%";
+    row.getCell(7).numFmt = "[h]:mm";
+    return row;
+  };
+  groups.forEach(group => writeTotals(group.name, scoreExportTotals(group.records, included)));
+  if (groups.length) sheet.autoFilter = { from: { row: header.number, column: 1 }, to: { row: sheet.rowCount, column: 7 } };
+  styleHeader(writeTotals("合计", total), theme.header);
+  const note = sheet.addRow(["统计为导出时快照。优先计入原始成绩。共用来源的合成成绩仅保留在明细。加权得分率 = 累计得分 ÷ 累计满分。"]);
+  sheet.mergeCells(note.number, 1, note.number, 7);
+  note.getCell(1).alignment = { wrapText: true, vertical: "middle" };
+  note.height = 32;
   sheet.views = [{ state: "frozen", ySplit: 1 }];
-  sheet.autoFilter = { from: "A1", to: "B7" };
 }
 
-function addRecordSheet(workbook, name, records, subjectMap, selectedColumns, theme) {
-  const sheet = workbook.addWorksheet(normalizeSheetName(name, workbook));
+function addRecordSheet(workbook, name, records, subjectMap, selectedColumns, theme, included) {
+  if (records.length + 2 > 1048576) throw new Error("单个工作表超过 Excel 的行数上限，请缩小日期范围或按科目分表。");
+  const sheet = workbook.addWorksheet(name);
   const headers = selectedColumns.map((column) => column.label);
   const keys = selectedColumns.map((column) => column.id);
 
+  const formulaColumns = rateColumns(keys);
   sheet.addRow(headers);
   records.forEach((record, index) => {
-    const row = sheet.addRow(keys.map((key) => getCellValue(key, record, subjectMap)));
+    const row = sheet.addRow(keys.map((key) => exportFieldValue(key, record, subjectMap, included)));
     styleRecordRow(row, record, subjectMap, theme, index, keys);
+    setRateFormula(row, formulaColumns);
   });
 
-  const averageRow = buildAverageRow(records, keys);
+  const averageRow = exportAverageValues(records, included);
   if (averageRow) {
-    const row = sheet.addRow(keys.map((key) => averageRow[key] ?? ""));
+    const row = sheet.addRow(keys.map((key) => averageRow[key] ?? null));
     styleAverageRow(row, theme, keys);
   }
 
@@ -334,10 +293,11 @@ function addRecordSheet(workbook, name, records, subjectMap, selectedColumns, th
  * 「按卷子分列」工作表：序号列 + 每个卷子组一列块。
  * 表头两行：第一行是组名（跨该组所有子列合并），第二行是子字段名。
  */
-function addMatrixSheet(workbook, name, records, subjectMap, matrixFields, theme, mergeYears) {
-  const sheet = workbook.addWorksheet(normalizeSheetName(name, workbook));
-  const matrix = buildExportMatrix({ records, subjects: [...subjectMap.values()], fields: matrixFields, mergeYears });
+function addMatrixSheet(workbook, name, records, subjectMap, matrixFields, theme, mergeYears, included) {
+  const sheet = workbook.addWorksheet(name);
+  const matrix = buildExportMatrix({ records, subjects: [...subjectMap.values()], fields: matrixFields, mergeYears, included });
   const { groups, fields } = matrix;
+  const formulaColumns = rateColumns(fields.map(field => field.id));
 
   if (!groups.length) {
     sheet.addRow(["没有可导出的成绩"]);
@@ -372,7 +332,7 @@ function addMatrixSheet(workbook, name, records, subjectMap, matrixFields, theme
 
   subRow.eachCell({ includeEmpty: true }, (cell, columnNumber) => {
     if (columnNumber === 1) return;
-    const groupIndex = groupIndexForColumn(groups, columnNumber);
+    const groupIndex = Math.floor((columnNumber - 2) / fields.length);
     const group = groups[groupIndex];
     const color = toArgb(group?.subjectColor || theme.header);
     cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${mixHex(color, "FFFFFF", 0.82)}` } };
@@ -384,15 +344,14 @@ function addMatrixSheet(workbook, name, records, subjectMap, matrixFields, theme
     cell.font = { name: "Microsoft YaHei UI", size: 11 };
     cell.alignment = { vertical: "middle", wrapText: fieldId === "record" || fieldId === "note" };
     cell.border = { bottom: { style: "hair", color: { argb: "FFE4E7EC" } } };
-    if (fieldId === "score" || fieldId === "fullScore") cell.numFmt = "0.0";
-    if (fieldId === "rate") cell.numFmt = "0%";
+    setNumberFormat(cell, fieldId);
     if (fieldId === "record" || fieldId === "scoreText" || fieldId === "date" || fieldId === "duration") {
       cell.alignment = { vertical: "middle", horizontal: fieldId === "record" ? "left" : "center", wrapText: fieldId === "record" };
     }
   };
 
   matrix.rows.forEach((row, rowIndex) => {
-    const sheetRow = sheet.addRow([row.index, ...row.cells.map((cell) => (cell.value === null ? cell.text : cell.value))]);
+    const sheetRow = sheet.addRow([row.index, ...row.cells.map(cell => cell.value)]);
     sheetRow.height = 22;
     sheetRow.getCell(1).alignment = { vertical: "middle", horizontal: "center" };
     sheetRow.getCell(1).font = { name: "Microsoft YaHei UI", size: 10, color: { argb: "FF98A2B3" } };
@@ -403,15 +362,20 @@ function addMatrixSheet(workbook, name, records, subjectMap, matrixFields, theme
         target.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${theme.stripe}` } };
       }
       if (cell.fieldId === "scoreText" || cell.fieldId === "score") {
-        const group = groups[groupIndexForColumn(groups, cellIndex + 2)];
+        const group = groups[Math.floor(cellIndex / fields.length)];
         const color = toArgb(group?.subjectColor || theme.header);
         target.font = { name: "Microsoft YaHei UI", bold: true, size: 11, color: { argb: color } };
       }
     });
+    if (formulaColumns) {
+      groups.forEach((group, i) => {
+        if (group.records[rowIndex]) setRateFormula(sheetRow, formulaColumns, 1 + i * fields.length);
+      });
+    }
   });
 
   if (matrix.average) {
-    const sheetRow = sheet.addRow(["平均", ...matrix.average.cells.map((cell) => cell.text)]);
+    const sheetRow = sheet.addRow(["平均", ...matrix.average.cells.map(cell => cell.value)]);
     sheetRow.height = 23;
     sheetRow.getCell(1).alignment = { vertical: "middle", horizontal: "center" };
     sheetRow.eachCell({ includeEmpty: true }, (cell, columnNumber) => {
@@ -419,6 +383,7 @@ function addMatrixSheet(workbook, name, records, subjectMap, matrixFields, theme
       cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${mixHex(toArgb(theme.header), "FFFFFF", 0.9)}` } };
       cell.border = { top: { style: "medium", color: { argb: `FF${theme.header}` } } };
       if (columnNumber === 1) return;
+      setNumberFormat(cell, fields[(columnNumber - 2) % fields.length].id, true);
       cell.alignment = { vertical: "middle", horizontal: "center" };
     });
   }
@@ -443,14 +408,24 @@ function addMatrixSheet(workbook, name, records, subjectMap, matrixFields, theme
   };
 }
 
-function groupIndexForColumn(groups, columnNumber) {
-  let cursor = 2;
-  for (let index = 0; index < groups.length; index += 1) {
-    const next = cursor + groups[index].span;
-    if (columnNumber >= cursor && columnNumber < next) return index;
-    cursor = next;
-  }
-  return groups.length - 1;
+function setNumberFormat(cell, key, average = false) {
+  if (key === "rate") cell.numFmt = "0.0%";
+  else if (key === "date") cell.numFmt = "yyyy-mm-dd";
+  else if (key === "duration") cell.numFmt = "[h]:mm";
+  else if (average && (key === "score" || key === "fullScore")) cell.numFmt = "0.00";
+}
+
+function rateColumns(keys) {
+  const columns = ["score", "fullScore", "rate"].map(key => keys.indexOf(key) + 1);
+  return columns.every(Boolean) ? columns : null;
+}
+
+function setRateFormula(row, columns, offset = 0) {
+  if (!columns) return;
+  const [score, full, rate] = columns.map(column => row.getCell(column + offset));
+  const a = score.address, b = full.address;
+  rate.value = { formula: `IF(AND(ISNUMBER(${a}),ISNUMBER(${b}),${a}>=0,${b}>0),${a}/${b},"")`, result: rate.value ?? "" };
+  rate.numFmt = "0.0%";
 }
 
 function styleHeader(row, color) {
@@ -467,15 +442,15 @@ function styleRecordRow(row, record, subjectMap, theme, index, keys) {
   const subjectColor = toArgb(subject?.color || theme.header);
   row.height = 22;
 
-  row.eachCell((cell) => {
-    const key = keys[cell.column - 1];
+  row.eachCell((cell, number) => {
+    const key = keys[number - 1];
     cell.font = { name: "Microsoft YaHei UI", size: 11 };
     cell.alignment = { vertical: "middle", wrapText: key === "record" || key === "note" };
     cell.border = { bottom: { style: "hair", color: { argb: "FFE4E7EC" } } };
     if (index % 2 === 1) {
       cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${theme.stripe}` } };
     }
-    if (key === "score" || key === "fullScore") cell.numFmt = "0.0";
+    setNumberFormat(cell, key);
     if (key === "year" || key === "scoreText") cell.alignment = { vertical: "middle", horizontal: "center", wrapText: false };
   });
 
@@ -490,14 +465,15 @@ function styleRecordRow(row, record, subjectMap, theme, index, keys) {
   const rateColumn = keys.indexOf("rate") + 1;
   if (rateColumn > 0) {
     const cell = row.getCell(rateColumn);
-    cell.numFmt = "0%";
+    cell.numFmt = "0.0%";
     cell.font = { name: "Microsoft YaHei UI", bold: true, size: 11, color: { argb: subjectColor } };
     cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${mixHex(subjectColor, "FFFFFF", 0.9)}` } };
   }
 
-  const scoreTextColumn = keys.indexOf("scoreText") + 1;
-  if (scoreTextColumn > 0) {
-    const cell = row.getCell(scoreTextColumn);
+  for (const scoreKey of ["scoreText", "score"]) {
+    const column = keys.indexOf(scoreKey) + 1;
+    if (!column) continue;
+    const cell = row.getCell(column);
     cell.font = { name: "Microsoft YaHei UI", bold: true, size: 11, color: { argb: subjectColor } };
     cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${mixHex(subjectColor, "FFFFFF", 0.91)}` } };
   }
@@ -505,17 +481,16 @@ function styleRecordRow(row, record, subjectMap, theme, index, keys) {
 
 function styleAverageRow(row, theme, keys) {
   row.height = 23;
-  row.eachCell((cell) => {
-    const key = keys[cell.column - 1];
-    cell.font = { name: "Microsoft YaHei UI", bold: true, size: 11, color: { argb: "FF2563EB" } };
+  row.eachCell((cell, number) => {
+    const key = keys[number - 1];
+    cell.font = { name: "Microsoft YaHei UI", bold: true, size: 11, color: { argb: toArgb(theme.header) } };
     cell.alignment = { vertical: "middle", wrapText: key === "record" || key === "note" };
     cell.border = {
       top: { style: "medium", color: { argb: `FF${theme.header}` } },
       bottom: { style: "hair", color: { argb: "FFE4E7EC" } }
     };
     cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${mixHex(toArgb(theme.header), "FFFFFF", 0.9)}` } };
-    if (key === "score" || key === "fullScore") cell.numFmt = "0.0";
-    if (key === "rate") cell.numFmt = "0%";
+    setNumberFormat(cell, key, true);
     if (key === "subject" || key === "record" || key === "scoreText") {
       cell.font = { name: "Microsoft YaHei UI", bold: true, size: 11, color: { argb: toArgb(theme.header) } };
     }
@@ -524,152 +499,21 @@ function styleAverageRow(row, theme, keys) {
   });
 }
 
-function buildAverageRow(records, keys) {
-  const scoredRecords = records.filter((record) => Number(record.fullScore) > 0);
-  if (!records.length) return null;
-  const totalScore = scoredRecords.reduce((sum, record) => sum + numberOrZero(record.score), 0);
-  const totalFullScore = scoredRecords.reduce((sum, record) => sum + numberOrZero(record.fullScore), 0);
-  const divisor = scoredRecords.length || records.length;
-  const averageScore = divisor ? totalScore / divisor : 0;
-  const averageFullScore = divisor ? totalFullScore / divisor : 0;
-  const averageRate = totalFullScore ? totalScore / totalFullScore : 0;
-  const row = Object.fromEntries(keys.map((key) => [key, ""]));
-  row.subject = "平均";
-  row.record = "平均分";
-  row.scoreText = `${formatScoreNumber(averageScore)} / ${formatScoreNumber(averageFullScore)}`;
-  row.score = averageScore;
-  row.fullScore = averageFullScore;
-  row.rate = averageRate;
-  row.note = `共 ${records.length} 条`;
-  return row;
-}
-
-function getCellValue(key, record, subjectMap) {
-  const subject = subjectMap.get(record.subjectId);
-  switch (key) {
-    case "subject":
-      return subject?.name || "未分类";
-    case "year":
-      return getYear(record);
-    case "date":
-      return record.date || "";
-    case "record":
-      return recordTitle(record);
-    case "type":
-      return recordTypeLabel(record);
-    case "variant":
-      return recordVariantLabel(record);
-    case "scoreText":
-      return `${formatScoreNumber(record.score)} / ${formatScoreNumber(record.fullScore)}`;
-    case "score":
-      return numberOrZero(record.score);
-    case "fullScore":
-      return numberOrZero(record.fullScore);
-    case "rate":
-      return numberOrZero(record.fullScore) ? numberOrZero(record.score) / numberOrZero(record.fullScore) : 0;
-    case "exerciseBook":
-      return record.exerciseBookName || "";
-    case "exercisePage":
-      return record.exercisePage || "";
-    case "exerciseQuestion":
-      return record.exerciseQuestion || "";
-    case "duration":
-      return formatDuration(record.durationMinutes);
-    case "reading":
-      return readingCellText(record);
-    case "sync":
-      return record.pendingSync ? "待同步" : "已同步";
-    case "note":
-      return stripNoteMeta(record.note);
-    default:
-      return "";
-  }
-}
-
-function groupRecordsBySubject(records, subjectMap) {
-  const groups = new Map();
-  records.forEach((record) => {
-    const name = subjectMap.get(record.subjectId)?.name || "未分类";
-    if (!groups.has(name)) groups.set(name, []);
-    groups.get(name).push(record);
-  });
-  return [...groups.entries()].map(([name, groupedRecords]) => ({ name, records: groupedRecords }));
-}
-
-function recordTitle(record) {
-  if (record.recordType !== "exercise") return record.paperName || "未命名成绩";
-  return [record.exerciseBookName || record.paperName, record.exercisePage ? `P${record.exercisePage}` : "", record.exerciseQuestion ? `第 ${record.exerciseQuestion} 题` : ""]
-    .filter(Boolean)
-    .join(" · ");
-}
-
-function recordTypeLabel(record) {
-  if (record.recordType === "composite") return "合成";
-  return record.recordType === "exercise" ? "习题" : "试卷";
-}
-
-function recordVariantLabel(record) {
-  if (record.recordType !== "paper" || record.subjectId !== "math1") return "";
-  const raw = String(record.paperVariant || "").toLowerCase();
-  if (raw === "true") return "真题";
-  if (raw === "mock") return "模拟卷";
-  return "";
-}
-
-function getYear(record) {
-  const dateYear = String(record.date || "").match(/\d{4}/)?.[0];
-  if (dateYear) return Number(dateYear);
-  const titleYear = String(record.paperName || "").match(/(?:19|20)\d{2}/)?.[0];
-  return titleYear ? Number(titleYear) : "";
-}
-
-function formatDuration(value) {
-  const minutes = Number(value);
-  if (!Number.isFinite(minutes) || minutes <= 0) return "未记录";
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
-  return hours ? `${hours}小时${rest ? `${rest}分钟` : ""}` : `${minutes}分钟`;
-}
-
-function numberOrZero(value) {
-  const number = Number(value);
-  return Number.isFinite(number) && number >= 0 ? number : 0;
-}
-
-function formatScoreNumber(value) {
-  const number = Number(value);
-  if (!Number.isFinite(number)) return "0";
-  return Number.isInteger(number) ? String(number) : number.toFixed(1).replace(/\.0$/, "");
-}
-
-function compareExportRecordsByName(a, b, subjectMap) {
-  return (
-    String(recordTitle(a) || "").localeCompare(String(recordTitle(b) || ""), "zh-Hans-CN", {
-      numeric: true,
-      sensitivity: "base"
-    }) ||
-    String(subjectMap.get(a.subjectId)?.name || "").localeCompare(String(subjectMap.get(b.subjectId)?.name || ""), "zh-Hans-CN", {
-      numeric: true,
-      sensitivity: "base"
-    }) ||
-    String(getYear(a) || "").localeCompare(String(getYear(b) || "")) ||
-    String(a.date || "").localeCompare(String(b.date || "")) ||
-    String(a.createdAt || "").localeCompare(String(b.createdAt || ""))
-  );
-}
-
 function normalizeFilename(value) {
-  return String(value || "成绩导出").trim().replace(/[\\/:*?"<>|]+/g, "_") || "成绩导出";
+  const base = String(value || "").trim().replace(/(?:\.xlsx)+$/i, "")
+    .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "_").replace(/[. ]+$/g, "");
+  return base || "成绩导出";
 }
 
-function normalizeSheetName(value, workbook) {
-  const base = String(value || "成绩明细").replace(/[\\/*?:[\]]/g, "").slice(0, 31) || "成绩明细";
-  let name = base;
-  let index = 2;
-  while (workbook.worksheets.some((sheet) => sheet.name === name)) {
-    const suffix = `-${index}`;
-    name = `${base.slice(0, 31 - suffix.length)}${suffix}`;
-    index += 1;
+function normalizeSheetName(value, workbook, reserved = []) {
+  const raw = String(value || "").replace(/[\\/*?:[\]\u0000-\u001f]/g, "").trim()
+    .replace(/^'+|'+$/g, "");
+  const base = raw && raw.toLowerCase() !== "history" ? raw : "成绩明细";
+  const names = new Set([...reserved, ...workbook.worksheets.map(sheet => sheet.name)].map(name => name.toLowerCase()));
+  let name = base.slice(0, 31).replace(/'+$/g, ""), suffix = 1;
+  while (names.has(name.toLowerCase())) {
+    const end = "-" + (++suffix);
+    name = base.slice(0, 31 - end.length) + end;
   }
   return name;
 }
@@ -700,12 +544,17 @@ function mixHex(firstArgb, secondHex, amount) {
   return `${channel(0)}${channel(2)}${channel(4)}`.toUpperCase();
 }
 
-function downloadBuffer(buffer, filename) {
-  const blob = new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
-  const url = URL.createObjectURL(blob);
+export function downloadScoreFile(file) {
+  const url = URL.createObjectURL(file);
   const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  link.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  try {
+    link.href = url;
+    link.download = file.name;
+    link.hidden = true;
+    document.body.appendChild(link);
+    link.click();
+  } finally {
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
 }

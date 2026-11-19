@@ -36,7 +36,7 @@ import StudyWeek from "../components/StudyWeek.vue";
 import BackupImportControl from "../components/BackupImportControl.vue";
 import RecordForm from "../components/RecordForm.vue";
 import ScoreCharts from "../components/ScoreCharts.vue";
-import { exportRecordsToExcel } from "../services/excelExport";
+import ExportDialog from "../components/ExportDialog.vue";
 import DsEmptyState from "../components/ds/DsEmptyState.vue";
 import DsRecordCard from "../components/ds/DsRecordCard.vue";
 import DsSection from "../components/ds/DsSection.vue";
@@ -80,6 +80,7 @@ const initialFilter = readFilter();
 const selectedSubject = ref(initialFilter.subjectId);
 const rangeDays = ref(initialFilter.rangeDays);
 const showRecordForm = ref(false);
+const isExportDialogOpen = ref(false);
 
 /**
  * 收起 / 关闭录入表单前先问一句。
@@ -347,27 +348,12 @@ async function exportData() {
   }
 }
 
-/**
- * 导出成绩 Excel。
- * 和成绩页顶部的「导出 Excel」是同一套逻辑，只是这里不弹配置面板，
- * 直接用默认列 / 单表导出全部成绩——首页要的是「一步拿到」。
- * 需要挑字段、按卷子分列时，仍然去成绩页的导出面板。
- */
-async function exportScoresExcel() {
+function openScoreExport() {
   if (!store.records.length) {
     store.notify("暂无成绩可以导出。", "info");
     return;
   }
-  try {
-    await exportRecordsToExcel({
-      records: store.records,
-      subjects: store.subjects,
-      filename: `成绩导出-${new Date().toISOString().slice(0, 10)}`
-    });
-    store.notify(`Excel 已导出，共 ${store.records.length} 条成绩。`, "success");
-  } catch (error) {
-    store.notify(error.message || "Excel 导出失败，请稍后重试。", "error", 6000);
-  }
+  isExportDialogOpen.value = true;
 }
 
 function onBackupImported(message, warning) {
@@ -510,7 +496,7 @@ function onBackupImported(message, warning) {
       <DsSection title="快捷入口">
         <BackupImportControl v-slot="{ choose, busy }" @completed="onBackupImported" @failed="store.notify($event, 'error', 6000)">
           <div class="ds-quick-grid">
-            <button class="ds-quick-item" type="button" @click="exportScoresExcel">
+            <button class="ds-quick-item" type="button" @click="openScoreExport">
               <FileSpreadsheet :size="17" />导出成绩 Excel
             </button>
             <RouterLink class="ds-quick-item" to="/records"><ClipboardList :size="17" />成绩记录</RouterLink>
@@ -544,6 +530,12 @@ function onBackupImported(message, warning) {
         今天已学习 {{ formatStudyDuration(todayMinutes) }}。
       </template>
     </p>
+    <ExportDialog
+      v-model="isExportDialogOpen"
+      :filtered-records="scopedRecords"
+      :scope-label="`${selectedSubject ? store.subjectName(selectedSubject) : '全部科目'} · ${rangeLabel}`"
+      :show-selection="false"
+    />
   </div>
 </template>
 

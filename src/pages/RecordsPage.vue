@@ -371,6 +371,11 @@ function openExportDialog() {
     store.notify("暂无成绩可以导出。", "info");
     return;
   }
+  if (draftFilters.keyword !== filters.keyword || draftFilters.subjectId !== filters.subjectId ||
+      draftFilters.paperVariant !== filters.paperVariant) {
+    window.clearTimeout(filterTimer);
+    syncFiltersFromDraft();
+  }
   isExportDialogOpen.value = true;
 }
 

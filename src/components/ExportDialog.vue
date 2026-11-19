@@ -12,7 +12,7 @@
  *   - 筛选是否生效（只影响文案是「当前筛选」还是「当前列表」）
  * 科目名 / 科目颜色 / 全部成绩 / 提示条都直接从 store 取。
  */
-import { computed, reactive, ref, watch } from "vue";
+import { computed, nextTick, reactive, ref, shallowRef, watch } from "vue";
 import { Check, FileSpreadsheet, X } from "@lucide/vue";
 import {
   buildExportMatrix,
@@ -20,23 +20,17 @@ import {
   exportColumnGroups,
   exportColumnOptions,
   exportMatrixFieldOptions,
-  exportRecordsToExcel,
+  downloadScoreFile, groupMatrixPapers, prepareScoreFile,
   exportThemeOptions
 } from "../services/excelExport";
 import { useDialogA11y } from "../composables/useDialogA11y";
 import { useTrackerStore } from "../stores/tracker";
+import { localDateKey } from "../utils/dateRange";
+import { normalizePaperVariant, recordTitle } from "../utils/recordDisplay";
 import {
-  formatDuration,
-  formatScoreValue,
-  normalizePaperVariant,
-  normalizeScoreValue,
-  readingCellText,
-  recordTitle,
-  recordTypeLabel,
-  recordVariantLabel,
-  recordYear,
-  stripNoteMeta
-} from "../utils/recordDisplay";
+  exportAverageValues, exportFieldValue, exportScoreEligibility, formatExportValue,
+  groupExportSubjects, orderedExportRecords, scoreExportTotals, withinExportDates
+} from "../utils/scoreExport";
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -45,7 +39,9 @@ const props = defineProps({
   /** 页面里被勾选的成绩 */
   selectedRecords: { type: Array, default: () => [] },
   /** 页面筛选栏是否有生效条件，只用来决定范围按钮上的文案 */
-  hasActiveFilters: { type: Boolean, default: false }
+  hasActiveFilters: { type: Boolean, default: false },
+  scopeLabel: { type: String, default: "" },
+  showSelection: { type: Boolean, default: true }
 });
 
 const emit = defineEmits(["update:modelValue"]);
@@ -53,10 +49,18 @@ const emit = defineEmits(["update:modelValue"]);
 const store = useTrackerStore();
 
 const isExporting = ref(false);
+const isSharing = ref(false);
+const readyFile = shallowRef(null);
+const primaryAction = ref(null);
+const previewSheetKey = ref(null);
+const previewRowLimit = 40;
+const previewGroupLimit = 12;
+const subjectMap = computed(() => new Map(store.subjects.map(subject => [subject.id, subject])));
+
 // 「阅读」默认就带上：它在非英语科目里是空列，但英语成绩的分篇结果
 // 只存在这条结构化数据里（备注里那块会被剥掉），不默认勾上就等于
 // 用户填了、导出却没有。
-const recommendedExportColumns = ["subject", "record", "scoreText", "reading", "note"];
+const recommendedExportColumns = ["subject", "record", "date", "score", "fullScore", "rate", "counted", "duration", "reading", "note"];
 const exportLayoutStorageKey = "exam-tracker-export-layout";
 const exportMatrixFieldsStorageKey = "exam-tracker-export-matrix-fields";
 const exportMatrixExcludedStorageKey = "exam-tracker-export-matrix-excluded";
@@ -66,16 +70,24 @@ const exportLayoutOptions = [
   { value: "matrix", label: "按卷子分列", hint: "一套卷子占一列，竖着对比" }
 ];
 
+function savedSetting(key) {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+
+function saveSetting(key, value) {
+  try { localStorage.setItem(key, value); } catch { /* 当前会话仍可继续导出。 */ }
+}
+
 function readExportLayout() {
   if (typeof localStorage === "undefined") return "rows";
-  return localStorage.getItem(exportLayoutStorageKey) === "matrix" ? "matrix" : "rows";
+  return savedSetting(exportLayoutStorageKey) === "matrix" ? "matrix" : "rows";
 }
 
 function readExportMatrixFields() {
   const fallback = [...defaultMatrixFields];
   if (typeof localStorage === "undefined") return fallback;
   try {
-    const saved = JSON.parse(localStorage.getItem(exportMatrixFieldsStorageKey) || "[]");
+    const saved = JSON.parse(savedSetting(exportMatrixFieldsStorageKey) || "[]");
     const valid = Array.isArray(saved) ? saved.filter((id) => exportMatrixFieldOptions.some((field) => field.id === id)) : [];
     return valid.length ? valid : fallback;
   } catch {
@@ -92,7 +104,7 @@ function readExportMatrixFields() {
 function readExportMatrixExcluded() {
   if (typeof localStorage === "undefined") return [];
   try {
-    const saved = JSON.parse(localStorage.getItem(exportMatrixExcludedStorageKey) || "[]");
+    const saved = JSON.parse(savedSetting(exportMatrixExcludedStorageKey) || "[]");
     return Array.isArray(saved) ? saved.filter((id) => typeof id === "string") : [];
   } catch {
     return [];
@@ -103,12 +115,15 @@ const exportForm = reactive({
   scope: "filtered",
   sheetMode: "single",
   layout: readExportLayout(),
-  mergeYears: localStorage.getItem(exportYearModeStorageKey) === "merge",
+  mergeYears: savedSetting(exportYearModeStorageKey) === "merge",
   matrixFields: readExportMatrixFields(),
   matrixExcluded: readExportMatrixExcluded(),
-  theme: "ocean",
-  filename: `成绩导出-${new Date().toISOString().slice(0, 10)}`,
-  includeSummary: false,
+  theme: "forest",
+  from: "",
+  to: "",
+  order: "source",
+  filename: `成绩导出-${localDateKey(new Date())}`,
+  includeSummary: true,
   subjectIds: [],
   recordType: "all",
   paperVariant: "all",
@@ -145,13 +160,14 @@ const exportAvailableSubjects = computed(() => {
     .map(([id, count]) => ({ id, name: store.subjectName(id), color: store.subjectColor(id), count }));
   return [...knownSubjects, ...unknownSubjects];
 });
-const exportSubjectCount = computed(() => new Set(exportSourceRecords.value.map((record) => record.subjectId)).size);
 const exportSelectionLabel = computed(() => {
   if (exportForm.scope === "selected") return `已选 ${props.selectedRecords.length} 条`;
   if (exportForm.scope === "all") return `全部 ${store.records.length} 条`;
+  if (props.scopeLabel) return `${props.scopeLabel} · ${props.filteredRecords.length} 条`;
   return props.hasActiveFilters ? `当前筛选 ${props.filteredRecords.length} 条` : `当前列表 ${props.filteredRecords.length} 条`;
 });
 const exportSubjectLabel = computed(() => {
+  if (!exportForm.subjectIds.length && subjectGroups.value.length === 1) return subjectGroups.value[0].name;
   if (!exportForm.subjectIds.length) return "全部科目";
   if (exportForm.subjectIds.length === 1) return store.subjectName(exportForm.subjectIds[0]);
   return `${exportForm.subjectIds.length} 个科目`;
@@ -161,76 +177,64 @@ const exportTypeLabel = computed(() => {
   const variant = exportPaperVariantOptions.find((option) => option.value === exportForm.paperVariant)?.label || "全部卷型";
   return exportForm.paperVariant === "all" ? type : `${type} · ${variant}`;
 });
-const exportPreviewColumns = computed(() => exportColumnOptions.filter((column) => exportForm.columns.includes(column.id)));
-const exportPreviewRecords = computed(() => [...exportSourceRecords.value].sort(compareExportRecordsByName));
-const exportPreviewRows = computed(() => exportPreviewRecords.value.map((record) => buildExportPreviewRow(record)));
-const exportPreviewAverageRow = computed(() => buildExportAverageRow(exportPreviewRecords.value));
+const exportPreviewColumns = computed(() => exportColumnOptions.filter(column => exportForm.columns.includes(column.id)));
 const isMatrixExport = computed(() => exportForm.layout === "matrix");
-
-/**
- * 只跟当前记录集求交集，历史遗留的排除 id 自然失效，不用额外清理。
- */
-const exportMatrixExcludedIds = computed(() => {
-  const known = new Set(exportPreviewRecords.value.map((record) => record.id));
-  return new Set(exportForm.matrixExcluded.filter((id) => known.has(id)));
-});
-
-/** 没被排除的成绩 —— 真正会写进 Excel 的那批 */
-const exportMatrixRecords = computed(() =>
-  exportMatrixExcludedIds.value.size
-    ? exportPreviewRecords.value.filter((record) => !exportMatrixExcludedIds.value.has(record.id))
-    : exportPreviewRecords.value
-);
-
-/**
- * 选择器用「没排除任何东西」的完整矩阵，预览和导出用过滤后的矩阵。
- * 必须分成两份：某一列被清空后，如果选择器读的是过滤后的数据，
- * 那个分组会整个消失，用户就再也点不回来了。
- */
-const exportMatrixAll = computed(() =>
-  buildExportMatrix({
-    records: exportPreviewRecords.value,
-    subjects: store.subjects,
-    fields: exportForm.matrixFields,
-    mergeYears: exportForm.mergeYears
-  })
-);
-const exportMatrix = computed(() =>
-  buildExportMatrix({
-    records: exportMatrixRecords.value,
-    subjects: store.subjects,
-    fields: exportForm.matrixFields,
-    mergeYears: exportForm.mergeYears
-  })
-);
-const exportMatrixGroupCount = computed(() => exportMatrix.value.groups.length);
+const exportPreviewRecords = computed(() => orderedExportRecords(exportSourceRecords.value, exportForm.order, subjectMap.value));
+const exportMatrixExcludedIds = computed(() => new Set(exportForm.matrixExcluded));
+const exportMatrixRecords = computed(() => exportPreviewRecords.value.filter(record => !exportMatrixExcludedIds.value.has(record.id)));
+const exportActualRecords = computed(() => isMatrixExport.value ? exportMatrixRecords.value : exportPreviewRecords.value);
+const exportActualCount = computed(() => exportActualRecords.value.length);
+const exportMatrixExcludedCount = computed(() => exportPreviewRecords.value.length - exportMatrixRecords.value.length);
+const counted = computed(() => exportScoreEligibility(exportActualRecords.value));
+const totals = computed(() => scoreExportTotals(exportActualRecords.value, counted.value));
+const subjectGroups = computed(() => groupExportSubjects(exportActualRecords.value, subjectMap.value));
+const exportSubjectCount = computed(() => subjectGroups.value.length);
+const previewSheet = computed(() => subjectGroups.value.find(group => group.key === previewSheetKey.value) || subjectGroups.value[0]);
+const previewRecords = computed(() => exportForm.sheetMode === "subject" ? previewSheet.value?.records || [] : exportActualRecords.value);
+const exportMatrixAll = computed(() => groupMatrixPapers(exportPreviewRecords.value, subjectMap.value, exportForm.mergeYears));
+const exportMatrix = computed(() => buildExportMatrix({
+  records: previewRecords.value, subjects: store.subjects, fields: exportForm.matrixFields,
+  mergeYears: exportForm.mergeYears, included: counted.value, rowLimit: previewRowLimit, groupLimit: previewGroupLimit
+}));
+const exportMatrixGroupCount = computed(() => exportMatrix.value.groupCount);
 const exportMatrixColumnCount = computed(() => exportMatrixGroupCount.value * exportMatrix.value.fields.length);
-const exportMatrixExcludedCount = computed(() => exportMatrixExcludedIds.value.size);
-// 把「组 × 子字段」摊平成一行表头，顺序与后端写表时完全一致
-const exportMatrixColumns = computed(() =>
-  exportMatrix.value.groups.flatMap((group) =>
-    exportMatrix.value.fields.map((field) => ({ groupKey: group.key, fieldId: field.id, fieldLabel: field.label }))
-  )
-);
+const exportMatrixColumns = computed(() => exportMatrix.value.groups.flatMap(group =>
+  exportMatrix.value.fields.map(field => ({ groupKey: group.key, fieldId: field.id, fieldLabel: field.label }))
+));
+const exportPreviewRows = computed(() => previewRecords.value.slice(0, previewRowLimit).map(record => {
+  const row = { id: record.id };
+  for (const { id } of exportPreviewColumns.value) {
+    row[id] = formatExportValue(id, exportFieldValue(id, record, subjectMap.value, counted.value));
+  }
+  return row;
+}));
+const exportPreviewAverageRow = computed(() => {
+  const values = exportAverageValues(previewRecords.value, counted.value);
+  if (!values) return null;
+  return Object.fromEntries(Object.entries(values).map(([key, value]) => [key, formatExportValue(key, value)]));
+});
 const exportPreviewCount = computed(() => {
-  if (isMatrixExport.value) return exportMatrix.value.rows.length + (exportMatrix.value.average ? 1 : 0);
-  return exportPreviewRows.value.length + (exportPreviewAverageRow.value ? 1 : 0);
+  const rows = isMatrixExport.value ? exportMatrix.value.rowCount : previewRecords.value.length;
+  return rows ? rows + 1 : 0;
 });
-const exportActualCount = computed(() => isMatrixExport.value ? exportMatrixRecords.value.length : exportSourceRecords.value.length);
-watch(() => exportForm.mergeYears, (merge) => {
-  localStorage.setItem(exportYearModeStorageKey, merge ? "merge" : "separate");
-});
-const exportReady = computed(() => {
-  if (!exportPreviewRecords.value.length) return false;
-  if (isMatrixExport.value) return exportForm.matrixFields.length > 0 && exportMatrixRecords.value.length > 0;
-  return exportForm.columns.length > 0;
-});
-const exportLayoutHint = computed(() => {
-  if (!isMatrixExport.value) return "一行一条成绩，字段作为列，适合逐条核对";
-  if (!exportMatrixGroupCount.value) return "当前范围内没有可分组的数据";
-  const base = `${exportMatrixGroupCount.value} 套卷子 · 每套 ${exportMatrix.value.fields.length} 列 · 共 ${exportMatrixColumnCount.value} 列`;
-  return exportMatrixExcludedCount.value ? `${base} · 已排除 ${exportMatrixExcludedCount.value} 条` : base;
-});
+const previewLimited = computed(() => isMatrixExport.value
+  ? exportMatrix.value.rowCount > previewRowLimit || exportMatrix.value.groupCount > previewGroupLimit
+  : previewRecords.value.length > previewRowLimit);
+const invalidDates = computed(() => Boolean(exportForm.from && exportForm.to && exportForm.from > exportForm.to));
+const exportReady = computed(() => !invalidDates.value && exportActualCount.value > 0 &&
+  (isMatrixExport.value ? exportForm.matrixFields.length > 0 : exportForm.columns.length > 0));
+const exportLayoutHint = computed(() => isMatrixExport.value
+  ? `每套 ${exportForm.matrixFields.length} 个字段，组内按套号排列`
+  : "一行一条成绩，可在 Excel 中筛选和排序");
+
+watch(() => exportForm.mergeYears, merge => saveSetting(exportYearModeStorageKey, merge ? "merge" : "separate"));
+watch(() => props.modelValue, open => {
+  readyFile.value = null;
+  if (!open) return;
+  exportForm.scope = props.showSelection && props.selectedRecords.length ? "selected" : "filtered";
+  Object.assign(exportForm, { subjectIds: [], recordType: "all", paperVariant: "all", from: "", to: "" });
+  previewSheetKey.value = null;
+}, { immediate: true });
 
 const dialogRef = ref(null);
 
@@ -251,11 +255,12 @@ watch(exportAvailableSubjects, () => {
 });
 
 function closeExportDialog() {
-  if (isExporting.value) return;
+  if (isExporting.value || isSharing.value) return;
   emit("update:modelValue", false);
 }
 
 function matchesExportFilters(record) {
+  if (!withinExportDates(record, exportForm.from, exportForm.to)) return false;
   if (exportForm.subjectIds.length && !exportForm.subjectIds.includes(record.subjectId)) return false;
   if (exportForm.recordType !== "all" && (record.recordType || "paper") !== exportForm.recordType) return false;
   if (exportForm.paperVariant !== "all") {
@@ -304,7 +309,7 @@ function resetExportColumns() {
 function setExportLayout(value) {
   exportForm.layout = value === "matrix" ? "matrix" : "rows";
   if (typeof localStorage !== "undefined") {
-    localStorage.setItem(exportLayoutStorageKey, exportForm.layout);
+    saveSetting(exportLayoutStorageKey, exportForm.layout);
   }
 }
 
@@ -316,14 +321,14 @@ function toggleExportMatrixField(fieldId) {
   // 按选项定义顺序排列，保证列的顺序稳定可预期
   exportForm.matrixFields = exportMatrixFieldOptions.filter((field) => next.includes(field.id)).map((field) => field.id);
   if (typeof localStorage !== "undefined") {
-    localStorage.setItem(exportMatrixFieldsStorageKey, JSON.stringify(exportForm.matrixFields));
+    saveSetting(exportMatrixFieldsStorageKey, JSON.stringify(exportForm.matrixFields));
   }
 }
 
 function resetExportMatrixFields() {
   exportForm.matrixFields = [...defaultMatrixFields];
   if (typeof localStorage !== "undefined") {
-    localStorage.setItem(exportMatrixFieldsStorageKey, JSON.stringify(exportForm.matrixFields));
+    saveSetting(exportMatrixFieldsStorageKey, JSON.stringify(exportForm.matrixFields));
   }
 }
 
@@ -333,7 +338,7 @@ function resetExportMatrixFields() {
 
 function persistMatrixExcluded() {
   if (typeof localStorage === "undefined") return;
-  localStorage.setItem(exportMatrixExcludedStorageKey, JSON.stringify(exportForm.matrixExcluded));
+  saveSetting(exportMatrixExcludedStorageKey, JSON.stringify(exportForm.matrixExcluded));
 }
 
 function isMatrixRecordExcluded(id) {
@@ -368,120 +373,64 @@ function dropGroupRecords(group) {
 }
 
 function keepAllMatrixRecords() {
-  exportForm.matrixExcluded = [];
+  const visible = new Set(exportPreviewRecords.value.map(record => record.id));
+  exportForm.matrixExcluded = exportForm.matrixExcluded.filter(id => !visible.has(id));
   persistMatrixExcluded();
 }
 
 function dropAllMatrixRecords() {
-  exportForm.matrixExcluded = exportMatrixAll.value.groups.flatMap((group) => group.records.map((record) => record.id));
+  const ids = new Set(exportForm.matrixExcluded);
+  exportPreviewRecords.value.forEach(record => ids.add(record.id));
+  exportForm.matrixExcluded = [...ids];
   persistMatrixExcluded();
 }
 
-function compareExportRecordsByName(a, b) {
-  return (
-    String(recordTitle(a) || "").localeCompare(String(recordTitle(b) || ""), "zh-Hans-CN", {
-      numeric: true,
-      sensitivity: "base"
-    }) ||
-    String(store.subjectName(a.subjectId) || "").localeCompare(String(store.subjectName(b.subjectId) || ""), "zh-Hans-CN", {
-      numeric: true,
-      sensitivity: "base"
-    }) ||
-    String(a.date || "").localeCompare(String(b.date || "")) ||
-    String(a.createdAt || "").localeCompare(String(b.createdAt || ""))
-  );
+function downloadAndClose(file) {
+  downloadScoreFile(file);
+  emit("update:modelValue", false);
+  store.notify(`已开始下载 ${file.name}`, "success");
 }
 
-function buildExportPreviewRow(record) {
-  const score = formatScoreValue(record.score);
-  const fullScore = formatScoreValue(record.fullScore);
-  return {
-    id: record.id,
-    subject: store.subjectName(record.subjectId),
-    year: recordYear(record) || "",
-    record: recordTitle(record),
-    date: record.date || "",
-    type: recordTypeLabel(record),
-    variant: recordVariantLabel(record),
-    scoreText: `${score} / ${fullScore}`,
-    score,
-    fullScore,
-    rate: `${scorePercent(record)}%`,
-    exerciseBook: record.exerciseBookName || "",
-    exercisePage: record.exercisePage || "",
-    exerciseQuestion: record.exerciseQuestion || "",
-    duration: formatDuration(record.durationMinutes),
-    reading: readingCellText(record),
-    sync: record.pendingSync ? "待同步" : "已同步",
-    // 备注里挂着合成来源、阅读分篇等结构化块，预览和导出文件都必须先剥掉，
-    // 否则预览里会露出一串百分号编码。
-    note: stripNoteMeta(record.note),
-    subjectColor: store.subjectColor(record.subjectId),
-    isSummary: false
-  };
+async function shareFile() {
+  if (!readyFile.value || isSharing.value) return;
+  isSharing.value = true;
+  try {
+    // 系统分享必须由本次点按触发，文件已在上一步生成。
+    await navigator.share({ files: [readyFile.value] });
+    emit("update:modelValue", false);
+  } catch (error) {
+    if (error.name !== "AbortError") store.notify("系统分享未完成，可直接下载 Excel。", "error");
+  } finally {
+    isSharing.value = false;
+  }
 }
 
-function buildExportAverageRow(records) {
-  const scoredRecords = records.filter((record) => Number(record.fullScore) > 0);
-  if (!records.length) return null;
-  const totalScore = scoredRecords.reduce((sum, record) => sum + normalizeScoreValue(record.score), 0);
-  const totalFullScore = scoredRecords.reduce((sum, record) => sum + normalizeScoreValue(record.fullScore), 0);
-  const divisor = scoredRecords.length || records.length;
-  const avgScore = divisor ? totalScore / divisor : 0;
-  const avgFullScore = divisor ? totalFullScore / divisor : 0;
-  return {
-    id: "average-row",
-    subject: "平均",
-    year: "",
-    record: "平均分",
-    date: "",
-    type: "",
-    variant: "",
-    scoreText: `${formatScoreValue(avgScore)} / ${formatScoreValue(avgFullScore)}`,
-    score: formatScoreValue(avgScore),
-    fullScore: formatScoreValue(avgFullScore),
-    rate: totalFullScore ? `${Math.round((totalScore / totalFullScore) * 100)}%` : "0%",
-    exerciseBook: "",
-    exercisePage: "",
-    exerciseQuestion: "",
-    duration: "",
-    reading: "",
-    sync: "",
-    note: `共 ${records.length} 条`,
-    subjectColor: "#2563eb",
-    isSummary: true
-  };
+function canShareFile(file) {
+  try {
+    return typeof navigator.share === "function" && navigator.canShare?.({ files: [file] });
+  } catch {
+    return false;
+  }
 }
 
-function scorePercent(record) {
-  const fullScore = normalizeScoreValue(record.fullScore);
-  if (!fullScore) return 0;
-  const rate = Math.round((normalizeScoreValue(record.score) / fullScore) * 100);
-  return Math.max(0, Math.min(100, rate));
+async function showFileActions(file) {
+  readyFile.value = file;
+  await nextTick();
+  primaryAction.value?.focus();
 }
 
 async function exportExcel() {
   if (isExporting.value || !exportReady.value) return;
   isExporting.value = true;
   try {
-    // 「按卷子分列」走手动挑过的那批；明细行不受每列选择影响
-    const recordsForExport = isMatrixExport.value ? exportMatrixRecords.value : exportPreviewRecords.value;
-    await exportRecordsToExcel({
-      records: recordsForExport,
-      subjects: store.subjects,
-      columns: exportForm.columns,
-      sheetMode: exportForm.sheetMode,
-      layout: exportForm.layout,
-      matrixFields: exportForm.matrixFields,
-      mergeYears: exportForm.mergeYears,
-      theme: exportForm.theme,
-      filename: exportForm.filename,
-      includeSummary: exportForm.includeSummary
+    const file = await prepareScoreFile({
+      records: [...exportActualRecords.value], subjects: [...store.subjects], columns: [...exportForm.columns],
+      sheetMode: exportForm.sheetMode, layout: exportForm.layout, matrixFields: [...exportForm.matrixFields],
+      mergeYears: exportForm.mergeYears, theme: exportForm.theme, filename: exportForm.filename,
+      includeSummary: exportForm.includeSummary, order: "source"
     });
-    emit("update:modelValue", false);
-    const suffix = isMatrixExport.value ? `，按 ${exportMatrixGroupCount.value} 套卷子分列` : "";
-    const excludedSuffix = isMatrixExport.value && exportMatrixExcludedCount.value ? `，已排除 ${exportMatrixExcludedCount.value} 条` : "";
-    store.notify(`Excel 已导出，共 ${recordsForExport.length} 条成绩${suffix}${excludedSuffix}。`, "success");
+    if (canShareFile(file)) await showFileActions(file);
+    else downloadAndClose(file);
   } catch (error) {
     store.notify(error.message || "Excel 导出失败，请稍后重试。", "error", 6000);
   } finally {
@@ -495,16 +444,19 @@ async function exportExcel() {
     <section ref="dialogRef" class="export-dialog" role="dialog" aria-modal="true" aria-labelledby="export-dialog-title">
       <div class="export-dialog-head">
         <div>
-          <p class="eyebrow">在线预览</p>
-          <h2 id="export-dialog-title">Excel 表格预览</h2>
-          <span class="section-meta">{{ exportSelectionLabel }} · {{ exportSubjectCount }} 个科目 · 所见即所得</span>
+          <h2 id="export-dialog-title">{{ readyFile ? "Excel 文件已就绪" : "Excel 表格预览" }}</h2>
+          <span class="section-meta">{{ exportSelectionLabel }} · {{ exportSubjectCount }} 个科目</span>
         </div>
         <button class="icon-button" type="button" title="关闭预览" aria-label="关闭预览" @click="closeExportDialog">
           <X :size="17" />
         </button>
       </div>
 
-      <div class="export-dialog-layout">
+      <div v-if="readyFile" class="export-file-ready" role="status">
+        <FileSpreadsheet :size="32" /><strong>{{ readyFile.name }}</strong>
+        <p>工作簿已生成，可以下载，或在系统分享菜单中选取存储位置。</p>
+      </div>
+      <div v-else class="export-dialog-layout">
         <div class="export-dialog-main">
           <div class="export-summary-strip">
             <article>
@@ -513,7 +465,7 @@ async function exportExcel() {
               <small>{{ exportSubjectLabel }} · {{ exportTypeLabel }}</small>
             </article>
             <article>
-              <span>{{ isMatrixExport ? "分列情况" : "预览行数" }}</span>
+              <span>{{ isMatrixExport ? "当前表数据列" : "当前表数据行" }}</span>
               <strong>{{ isMatrixExport ? exportMatrixColumnCount : exportPreviewCount }}</strong>
               <small>{{ isMatrixExport ? `${exportMatrixGroupCount} 套卷子 · 每套 ${exportMatrix.fields.length} 列` : "底部附平均分" }}</small>
             </article>
@@ -526,10 +478,10 @@ async function exportExcel() {
             </div>
             <div class="export-segmented">
               <button type="button" :class="{ active: exportForm.scope === 'filtered' }" @click="exportForm.scope = 'filtered'">
-                当前查询
+                {{ scopeLabel ? "首页当前范围" : "当前查询" }}
                 <small>{{ filteredRecords.length }} 条</small>
               </button>
-              <button type="button" :class="{ active: exportForm.scope === 'selected' }" :disabled="!selectedRecords.length" @click="exportForm.scope = 'selected'">
+              <button v-if="showSelection" type="button" :class="{ active: exportForm.scope === 'selected' }" :disabled="!selectedRecords.length" @click="exportForm.scope = 'selected'">
                 已选记录
                 <small>{{ selectedRecords.length }} 条</small>
               </button>
@@ -543,8 +495,15 @@ async function exportExcel() {
           <div class="export-option-section">
             <div class="export-option-title">
               <strong>导出筛选</strong>
-              <span>可在导出前单独选择科目、试卷类型和真题 / 模拟卷</span>
+              <span>按练习日期、科目或卷型缩小范围</span>
             </div>
+            <div class="export-date-fields">
+              <label>开始日期<input v-model="exportForm.from" type="date" :max="exportForm.to || undefined" /></label>
+              <label>结束日期<input v-model="exportForm.to" type="date" :min="exportForm.from || undefined" /></label>
+              <button v-if="exportForm.from || exportForm.to" type="button" class="text-link"
+                @click="exportForm.from = ''; exportForm.to = ''">清除日期</button>
+            </div>
+            <p v-if="invalidDates" class="export-validation" role="alert">结束日期应等于或晚于开始日期。</p>
             <div class="export-filter-block">
               <div class="export-filter-head">
                 <strong>科目</strong>
@@ -729,8 +688,8 @@ async function exportExcel() {
               <span v-if="exportMatrixExcludedCount" class="export-selection-note">已排除 {{ exportMatrixExcludedCount }} 条</span>
             </div>
 
-            <div v-if="exportMatrixAll.groups.length" class="matrix-picker">
-              <div v-for="group in exportMatrixAll.groups" :key="group.key" class="matrix-picker-group">
+            <div v-if="exportMatrixAll.length" class="matrix-picker">
+              <div v-for="group in exportMatrixAll" :key="group.key" class="matrix-picker-group">
                 <div class="matrix-picker-head">
                   <strong :style="{ color: group.subjectColor || undefined }">{{ group.label }}</strong>
                   <span>{{ group.subjectName }} · 已选 {{ groupSelectedCount(group) }} / {{ group.records.length }}</span>
@@ -764,10 +723,18 @@ async function exportExcel() {
           <div class="export-option-section export-preview-section">
             <div class="export-option-title">
               <strong>在线表格预览</strong>
-              <span v-if="isMatrixExport">{{ exportForm.mergeYears ? '同科目、同系列跨年份合并。' : '同科目、同年份、同系列合并，不同年份分开。' }}组内按套号排列，最后一行是平均分；下方预览与导出文件一致。</span>
-              <span v-else>字体已加粗，科目和分数会更清楚，最后一行是平均分</span>
+              <span v-if="isMatrixExport">{{ exportForm.mergeYears ? '同科目、同系列跨年份合并。' : '每个科目按年份和系列分组。' }}组内按套号排列，底部显示平均分。</span>
+              <span v-else>最后一行显示计入统计的成绩平均值。</span>
             </div>
 
+            <div v-if="exportForm.sheetMode === 'subject' && subjectGroups.length" class="export-sheet-picker" role="group" aria-label="预览科目工作表">
+              <button v-for="group in subjectGroups" :key="group.key" type="button" class="secondary-button compact"
+                :aria-pressed="previewSheet?.key === group.key" @click="previewSheetKey = group.key">{{ group.name }} · {{ group.records.length }}</button>
+            </div>
+            <label v-if="!isMatrixExport" class="export-order">明细顺序
+              <select v-model="exportForm.order"><option value="source">跟随来源列表</option><option value="name">按试卷名称</option></select>
+            </label>
+            <p v-if="previewLimited" class="section-meta">仅预览前 {{ previewRowLimit }} 行{{ isMatrixExport ? '、前 ' + previewGroupLimit + ' 组' : '' }}，文件包含全部所选记录。</p>
             <div v-if="isMatrixExport" class="export-preview-table-wrap">
               <table v-if="exportMatrix.groups.length" class="export-preview-table export-preview-table-matrix">
                 <thead>
@@ -819,13 +786,13 @@ async function exportExcel() {
                 </tbody>
               </table>
               <p v-else class="export-preview-empty">
-                <template v-if="exportMatrixAll.groups.length">所有成绩都被排除了 —— 点上面「全部保留」就能恢复。</template>
+                <template v-if="exportMatrixAll.length">所有成绩都被排除了 —— 点上面「全部保留」就能恢复。</template>
                 <template v-else>当前范围内没有可以按卷子分组的数据，换成「明细行」试试。</template>
               </p>
             </div>
 
             <div v-else class="export-preview-table-wrap">
-              <table class="export-preview-table">
+              <table v-if="previewRecords.length" class="export-preview-table">
                 <thead>
                   <tr>
                     <th v-for="column in exportPreviewColumns" :key="column.id">{{ column.label }}</th>
@@ -840,7 +807,7 @@ async function exportExcel() {
                         `preview-cell preview-cell-${column.id}`,
                         {
                           'subject-cell': column.id === 'subject',
-                          'score-cell': column.id === 'scoreText',
+                          'score-cell': column.id === 'scoreText' || column.id === 'score',
                           'is-summary': row.isSummary
                         }
                       ]"
@@ -856,7 +823,7 @@ async function exportExcel() {
                         `preview-cell preview-cell-${column.id}`,
                         {
                           'subject-cell': column.id === 'subject',
-                          'score-cell': column.id === 'scoreText',
+                          'score-cell': column.id === 'scoreText' || column.id === 'score',
                           'is-summary': true
                         }
                       ]"
@@ -866,6 +833,7 @@ async function exportExcel() {
                   </tr>
                 </tbody>
               </table>
+              <p v-else class="export-preview-empty">没有符合条件的成绩。可调整日期或导出范围。</p>
             </div>
           </div>
         </div>
@@ -897,22 +865,29 @@ async function exportExcel() {
             <input v-model="exportForm.includeSummary" type="checkbox" />
             <span>
               <strong>包含导出概览</strong>
-              <small>自动生成记录数量、累计分数和总体得分率</small>
+              <small>按科目列出计分条数、累计得分、加权得分率和用时</small>
             </span>
           </label>
           <div class="export-preview-card">
             <FileSpreadsheet :size="20" />
-            <strong>{{ exportActualCount }} 条成绩</strong>
-            <span>{{ exportSubjectLabel }} · {{ isMatrixExport ? `${exportMatrixColumnCount} 列` : `${exportForm.columns.length} 个字段` }}</span>
+            <strong aria-live="polite">{{ exportActualCount }} 条明细 · {{ totals.count }} 条计分</strong>
+            <span v-if="totals.overlap">{{ totals.overlap }} 条合成成绩与其他计分记录共用来源，仅保留在明细。</span>
+            <span v-if="totals.unscored">{{ totals.unscored }} 条缺少有效得分或满分，仅保留在明细。</span>
+            <span>{{ isMatrixExport ? `当前表 ${exportMatrixColumnCount} 个数据列` : `${exportForm.columns.length} 个字段` }}</span>
             <span>{{ exportForm.sheetMode === "subject" ? `${exportSubjectCount} 个科目分表` : "1 个明细表" }}</span>
-            <span>{{ isMatrixExport ? `按卷子分列 · ${exportMatrixGroupCount} 套` : "明细行" }}</span>
+            <span>{{ isMatrixExport ? `当前表按 ${exportMatrixGroupCount} 套卷子分列` : "明细行" }}</span>
           </div>
         </aside>
       </div>
 
-      <div class="export-dialog-footer">
+      <div v-if="readyFile" class="export-dialog-footer">
+        <button class="secondary-button" type="button" :disabled="isSharing" @click="showFileActions(null)">返回设置</button>
+        <button class="secondary-button" type="button" :disabled="isSharing" @click="downloadAndClose(readyFile)">下载 Excel</button>
+        <button ref="primaryAction" class="primary-button" type="button" :disabled="isSharing" @click="shareFile">分享或存到文件</button>
+      </div>
+      <div v-else class="export-dialog-footer">
         <button class="secondary-button" type="button" :disabled="isExporting" @click="closeExportDialog">关闭</button>
-        <button class="primary-button" type="button" :disabled="isExporting || !exportReady" @click="exportExcel">
+        <button ref="primaryAction" class="primary-button" type="button" :disabled="isExporting || !exportReady" @click="exportExcel">
           <FileSpreadsheet :size="17" />
           {{ isExporting ? "正在导出..." : "导出 Excel" }}
         </button>
@@ -922,6 +897,17 @@ async function exportExcel() {
 </template>
 
 <style scoped>
+.export-date-fields, .export-sheet-picker, .export-order { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin-bottom: 14px; }
+.export-date-fields label { display: grid; flex: 1 1 140px; gap: 4px; min-width: 0; }
+.export-date-fields input { width: 100%; min-width: 0; }
+.export-order { align-items: center; }
+.export-order select { width: auto; }
+.export-sheet-picker button[aria-pressed="true"] { color: var(--blue); background: var(--blue-soft); border-color: var(--blue); }
+.export-validation { color: var(--red); }
+.export-file-ready { display: grid; justify-items: center; text-align: center; gap: 10px; padding: 32px 20px; overflow-wrap: anywhere; }
+.export-file-ready p { margin: 0; }
+.export-dialog-footer { flex-wrap: wrap; }
+
 .export-recognition-example {
   margin: 12px 0 0;
   padding: 12px 14px;
