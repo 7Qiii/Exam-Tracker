@@ -755,8 +755,7 @@ main:focus-visible {
 /* 分段控件 */
 .segmented,
 .announcement-tabs,
-.paper-kind-tabs,
-.export-segmented {
+.paper-kind-tabs {
   border: 1px solid var(--line);
   border-radius: var(--r-sm);
   background: var(--surface-soft);
@@ -766,8 +765,7 @@ main:focus-visible {
 
 .segmented button,
 .announcement-tabs button,
-.paper-kind-tabs button,
-.export-segmented button {
+.paper-kind-tabs button {
   border: 0;
   border-radius: calc(var(--r-sm) - 2px);
   background: transparent;
@@ -780,7 +778,6 @@ main:focus-visible {
 .segmented button.active,
 .announcement-tabs button.active,
 .paper-kind-tabs button.active,
-.export-segmented button.active,
 :root[data-theme="dark"] .segmented button.active,
 :root[data-theme="dark"] .announcement-tabs button.active {
   background: var(--surface);

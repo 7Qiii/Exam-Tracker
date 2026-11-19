@@ -14,6 +14,7 @@
  * 用法：node scripts/check-export.mjs
  */
 import { createServer } from "node:http";
+import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { extname, join, normalize } from "node:path";
@@ -157,11 +158,50 @@ async function main() {
     await page.reload({ waitUntil: "load" });
     await page.waitForTimeout(2200);
 
-    // 打开导出面板，切到「按卷子分列」
+    // The normal export only needs the primary action. Preview and editors mount on demand.
     await page.locator('button:has-text("导出 Excel")').first().click({ timeout: 8000 });
-    await page.waitForTimeout(700);
-    await page.locator('.export-dialog button:has-text("按卷子分列")').first().click({ timeout: 8000 });
-    await page.waitForTimeout(800);
+    const dialog = page.getByRole("dialog", { name: "导出成绩" });
+    const panel = page.locator(".export-dialog");
+    assert.equal(await dialog.getByRole("button", { name: "导出 Excel", exact: true }).isEnabled(), true);
+    assert.equal(await panel.locator("table, input[type=date], .matrix-picker").count(), 0);
+    const quickFile = page.waitForEvent("download");
+    await panel.getByRole("button", { name: "导出 Excel", exact: true }).click();
+    const quickBook = new ExcelJS.Workbook();
+    await quickBook.xlsx.readFile(await (await quickFile).path());
+    assert.ok(quickBook.getWorksheet("导出概览").getCell("B3").value >= SEED.length);
+    console.log("  Quick export writes a workbook directly from the compact panel");
+
+    const selectedPaper = page.getByRole("checkbox", { name: "选择 26张八1 作为合成来源" });
+    await selectedPaper.check();
+    await page.getByRole("button", { name: "导出 Excel", exact: true }).click();
+    assert.equal(await panel.getByLabel("导出范围").inputValue(), "selected");
+    await panel.getByText("1 条成绩", { exact: true }).waitFor();
+    const selectedDownload = page.waitForEvent("download");
+    await panel.getByRole("button", { name: "导出 Excel", exact: true }).click();
+    const selectedBook = new ExcelJS.Workbook();
+    await selectedBook.xlsx.readFile(await (await selectedDownload).path());
+    assert.equal(selectedBook.getWorksheet("导出概览").getCell("B3").value, 1);
+    assert.equal(selectedBook.getWorksheet("成绩明细").getCell("B2").value, "26张八1");
+    await selectedPaper.uncheck();
+
+    await page.getByRole("button", { name: "导出 Excel", exact: true }).click();
+    await panel.getByRole("button", { name: "更多设置" }).click();
+    await panel.getByLabel("开始日期").fill("2099-01-01");
+    await panel.getByRole("button", { name: "返回导出设置" }).click();
+    assert.equal(await panel.getByRole("button", { name: "导出 Excel", exact: true }).isEnabled(), false);
+    await panel.getByRole("button", { name: "清除导出筛选" }).click();
+    await panel.getByRole("button", { name: "预览表格" }).click();
+    await panel.getByRole("table").waitFor();
+    await panel.getByRole("button", { name: "返回导出设置" }).click();
+    assert.equal(await panel.locator("table").count(), 0);
+    assert.ok(await panel.getByRole("button", { name: "预览表格" }).evaluate(element => element === document.activeElement));
+    await panel.getByRole("button", { name: "按卷子分列" }).click();
+    const openSheetOptions = async () => {
+      await panel.getByRole("button", { name: "更多设置" }).click();
+      await panel.getByRole("tab", { name: "工作表" }).click();
+    };
+    await openSheetOptions();
+    await panel.getByRole("button", { name: /挑选卷内成绩/ }).click();
 
     // Default mode must preserve editions in both the preview and downloaded file.
     const edition26 = page.locator(".matrix-picker-group").filter({ hasText: "2026 张宇八套卷" });
@@ -176,7 +216,9 @@ async function main() {
     }
     console.log("  Default export preserves edition years and merges aliases");
     await page.locator('button:has-text("导出 Excel")').first().click();
-    await page.getByRole("button", { name: /跨年份合并/ }).click();
+    await openSheetOptions();
+    await panel.getByLabel("试卷年份").selectOption({ label: "跨年份合并" });
+    await panel.getByRole("button", { name: /挑选卷内成绩/ }).click();
 
     // 1. 选择器里「真题」应该是一个分组，里面 3 条
     const group = page.locator(".matrix-picker-group").filter({ hasText: "真题" });

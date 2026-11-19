@@ -533,6 +533,7 @@ function onBackupImported(message, warning) {
     <ExportDialog
       v-model="isExportDialogOpen"
       :filtered-records="scopedRecords"
+      :has-active-filters="Boolean(selectedSubject || rangeDays)"
       :scope-label="`${selectedSubject ? store.subjectName(selectedSubject) : '全部科目'} · ${rangeLabel}`"
       :show-selection="false"
     />
