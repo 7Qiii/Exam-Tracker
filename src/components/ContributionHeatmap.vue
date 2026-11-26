@@ -1,20 +1,13 @@
 <script setup>
-/**
- * 学习热力图。
- *
- * 相比旧版：
- * - 每天的浮层不再用原生 title，改成自绘 tooltip（桌面） + 常驻读数行（触屏），
- *   因为 title 在触屏上根本弹不出来，而且样式不可控。
- * - 统计口径只用真实数据：成绩条数、错题条数、成绩里记录的用时（没记就是 0）。
- * - 移动端横向滚动，并在挂载后自动滚到最右侧（最近的日子），不用用户自己拖。
- */
 import { computed, onMounted, ref } from "vue";
+import ReviewedMistakes from "./ReviewedMistakes.vue";
+import { studyStreak } from "../utils/studyActivity";
 import { formatDuration } from "../utils/recordDisplay";
 import { localDateKey as dateKey } from "../utils/dateRange";
 
 const props = defineProps({
-  records: { type: Array, default: () => [] },
-  mistakes: { type: Array, default: () => [] },
+  activity: { type: Map, required: true },
+  today: { type: String, required: true },
   days: { type: Number, default: 90 }
 });
 
@@ -23,40 +16,8 @@ const scrollRef = ref(null);
 const active = ref(null);
 const tipPos = ref({ x: 0, y: 0 });
 
-const today = new Date();
-today.setHours(0, 0, 0, 0);
-
-const todayKey = dateKey(today);
-
-// 每天的原始统计，后面算等级和浮层文案都用它
-const dailyStats = computed(() => {
-  const map = new Map();
-  const ensure = (key) => {
-    if (!map.has(key)) map.set(key, { records: 0, mistakes: 0, minutes: 0, subjects: new Set() });
-    return map.get(key);
-  };
-
-  props.records.forEach((item) => {
-    const key = dateKey(item.date);
-    if (!key) return;
-    const entry = ensure(key);
-    entry.records += 1;
-    entry.minutes += Number(item.durationMinutes) || 0;
-    if (item.subjectId) entry.subjects.add(item.subjectId);
-  });
-
-  props.mistakes.forEach((item) => {
-    const key = dateKey(item.createdAt);
-    if (!key) return;
-    ensure(key).mistakes += 1;
-  });
-
-  return map;
-});
-
-function totalOf(entry) {
-  return entry ? entry.records + entry.mistakes : 0;
-}
+const selectedKey = ref("");
+const selected = computed(() => cells.value.find(cell => cell.key === selectedKey.value));
 
 function levelOf(count) {
   if (count === 0) return 0;
@@ -67,9 +28,10 @@ function levelOf(count) {
 }
 
 const cells = computed(() => {
-  const end = new Date(today);
-  const start = new Date(today);
+  const end = new Date(props.today + "T12:00:00");
+  const start = new Date(end);
   start.setDate(start.getDate() - props.days + 1);
+  const firstKey = dateKey(start);
   // 对齐到周一，保证每列都是完整的 7 天
   start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
 
@@ -77,16 +39,18 @@ const cells = computed(() => {
   const cursor = new Date(start);
   while (cursor <= end) {
     const key = dateKey(cursor);
-    const entry = dailyStats.value.get(key);
+    const entry = key >= firstKey ? props.activity.get(key) : null;
+    const count = entry ? entry.records + entry.mistakes + entry.reviews.length : 0;
     list.push({
       key,
       date: new Date(cursor),
-      count: totalOf(entry),
+      count,
+      outside: key < firstKey,
       records: entry?.records || 0,
       mistakes: entry?.mistakes || 0,
       minutes: entry?.minutes || 0,
-      subjectCount: entry?.subjects.size || 0,
-      level: levelOf(totalOf(entry))
+      reviews: entry?.reviews || [],
+      level: levelOf(count)
     });
     cursor.setDate(cursor.getDate() + 1);
   }
@@ -121,17 +85,7 @@ const monthLabels = computed(() => {
 
 const activeDays = computed(() => cells.value.filter((cell) => cell.count > 0).length);
 
-const streak = computed(() => {
-  let count = 0;
-  const cursor = new Date(today);
-  // 今天还没学不算断档，从昨天继续往回数
-  if (!dailyStats.value.has(todayKey)) cursor.setDate(cursor.getDate() - 1);
-  while (dailyStats.value.has(dateKey(cursor))) {
-    count += 1;
-    cursor.setDate(cursor.getDate() - 1);
-  }
-  return count;
-});
+const streak = computed(() => studyStreak(props.activity, props.today));
 
 const totalMinutes = computed(() =>
   cells.value.reduce((sum, cell) => sum + cell.minutes, 0)
@@ -148,7 +102,7 @@ function formatMinutes(minutes) {
 
 function cellLabel(cell) {
   if (!cell.count) return `${formatDate(cell.date)} 没有学习记录`;
-  return `${formatDate(cell.date)}：${cell.records} 条成绩、${cell.mistakes} 道错题`;
+  return `${formatDate(cell.date)}：${cell.records} 条成绩、${cell.mistakes} 道新增错题，重做 ${cell.reviews.length} 题`;
 }
 
 function activate(cell, event) {
@@ -222,12 +176,14 @@ onMounted(() => {
                 v-for="cell in column"
                 :key="cell.key"
                 class="heatmap-cell"
-                :class="[`level-${cell.level}`, { 'is-active': active?.key === cell.key, 'is-today': cell.key === todayKey }]"
+                :class="[`level-${cell.level}`, { 'is-active': (selectedKey || active?.key) === cell.key, 'is-today': cell.key === today }]"
                 type="button"
                 :aria-label="cellLabel(cell)"
+                :disabled="cell.outside"
+                :aria-pressed="cell.key === selectedKey"
                 @mouseenter="activate(cell, $event)"
                 @focus="activate(cell, $event)"
-                @click="activate(cell, $event)"
+                @click="selectedKey = cell.key; activate(cell, $event)"
                 @blur="deactivate"
               />
             </div>
@@ -237,19 +193,18 @@ onMounted(() => {
 
       <div v-if="active" class="ds-tip heatmap-tip" :style="{ left: `${tipPos.x}px`, top: `${tipPos.y}px` }">
         <strong>{{ formatDate(active.date) }}</strong>
-        <span v-if="active.count">成绩 {{ active.records }} 条 · 错题 {{ active.mistakes }} 道</span>
+        <span v-if="active.count">成绩 {{ active.records }} 条 · 新增错题 {{ active.mistakes }} 道 · 重做 {{ active.reviews.length }} 题</span>
         <span v-else>没有学习记录</span>
         <span v-if="active.count">{{ formatMinutes(active.minutes) }}</span>
       </div>
 
-      <p class="heatmap-readout" aria-live="polite">
-        <template v-if="active">
-          <strong>{{ formatDate(active.date) }}</strong>
-          <span v-if="active.count">成绩 {{ active.records }} 条 · 错题 {{ active.mistakes }} 道 · {{ formatMinutes(active.minutes) }}</span>
-          <span v-else>没有学习记录</span>
+      <div class="day-details" aria-live="polite">
+        <template v-if="selected">
+          <p><strong>{{ formatDate(selected.date) }}</strong> · {{ selected.records }} 条成绩 · {{ selected.mistakes }} 道新增错题 · 重做 {{ selected.reviews.length }} 题</p>
+          <ReviewedMistakes :mistakes="selected.reviews" />
         </template>
-        <template v-else>点按任意方格查看当天记录</template>
-      </p>
+        <p v-else>点按方格查看当天记录</p>
+      </div>
     </div>
 
     <div class="heatmap-legend">
@@ -263,3 +218,9 @@ onMounted(() => {
     </div>
   </section>
 </template>
+
+<style scoped>
+.day-details { margin-top: 12px; font-size: .875rem; }
+.day-details p { margin: 0; color: var(--muted); }
+.heatmap-cell:disabled { visibility: hidden; }
+</style>

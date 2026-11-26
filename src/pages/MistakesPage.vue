@@ -69,6 +69,7 @@ const resultsRef = ref(null);
 async function toggleForm() {
   if (showForm.value && !(await confirmDiscardChanges())) return;
   showForm.value = !showForm.value;
+  if (!showForm.value) sourceRecordId.value = "";
 }
 
 /**
@@ -82,14 +83,17 @@ async function toggleForm() {
  * 表单，把已经填好的标题清空。摘掉之后改用 prop 传给它，就与地址无关了。
  */
 const sourceRecordId = ref("");
+const newMistakePanel = ref(null);
 watch(
   () => typeof route.query.recordId === "string" ? route.query.recordId : "",
-  (id) => {
-    if (!id) return;
+  async (id) => {
+    if (!id || route.name !== "mistakes") return;
     sourceRecordId.value = id;
     showForm.value = true;
     const { recordId, ...rest } = route.query;
-    router.replace({ path: "/mistakes", query: rest });
+    await router.replace({ path: "/mistakes", query: rest });
+    await nextTick();
+    newMistakePanel.value?.scrollIntoView({ block: "start" });
   },
   { immediate: true }
 );
@@ -100,7 +104,6 @@ function onMistakeSaved() {
   sourceRecordId.value = "";
 }
 
-const newMistakePanel = ref(null);
 watch(() => route.query.new, async (value) => {
   if (route.name !== "mistakes" || value !== "1" || route.query.recordId) return;
   const { new: consumed, ...query } = route.query;

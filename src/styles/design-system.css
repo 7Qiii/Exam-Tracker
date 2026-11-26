@@ -1962,25 +1962,6 @@ tbody tr.is-selected {
   white-space: nowrap;
 }
 
-.heatmap-readout {
-  margin-top: 8px;
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.heatmap-readout strong {
-  margin-right: 6px;
-  color: var(--ink);
-  font-weight: 600;
-}
-
-/* 桌面用浮动 tooltip，触屏用常驻读数行 —— 二者互斥，不会同时出现 */
-@media (hover: hover) and (min-width: 768px) {
-  .heatmap-readout {
-    display: none;
-  }
-}
-
 @media (hover: none), (max-width: 767px) {
   .heatmap-tip {
     display: none !important;

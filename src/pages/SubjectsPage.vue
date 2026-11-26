@@ -1,4 +1,5 @@
 <script setup>
+import { ratePercent, scoreTotals } from "../utils/scoreStats";
 import { computed, nextTick, reactive, ref } from "vue";
 import { BookOpenCheck, ClipboardList, Eye, Layers, GripVertical, Palette, Plus, Save, Trash2 } from "@lucide/vue";
 import { defaultSubjects, isDefaultSubject } from "../services/storage";
@@ -60,8 +61,7 @@ const masteryStats = computed(() =>
     .map((subject) => {
       const records = store.records.filter((record) => record.subjectId === subject.id);
       const mistakes = store.mistakes.filter((mistake) => mistake.subjectId === subject.id);
-      const score = records.reduce((sum, record) => sum + Number(record.score || 0), 0);
-      const fullScore = records.reduce((sum, record) => sum + Number(record.fullScore || 0), 0);
+      const totals = scoreTotals(records);
       const latest = [...records].sort(
         (a, b) => String(b.date).localeCompare(String(a.date)) || String(b.createdAt).localeCompare(String(a.createdAt))
       )[0];
@@ -70,8 +70,8 @@ const masteryStats = computed(() =>
         recordCount: records.length,
         mistakeCount: mistakes.length,
         pending: mistakes.filter((mistake) => (mistake.status || "待复盘") !== "已掌握").length,
-        rate: fullScore ? Math.round((score / fullScore) * 100) : 0,
-        average: records.length ? Math.round((score / records.length) * 10) / 10 : 0,
+        rate: ratePercent(totals.rate),
+        average: totals.count ? Math.round((totals.score / totals.count) * 10) / 10 : 0,
         latest,
         states: countStates(mistakes),
         total: mistakes.length

@@ -1,6 +1,8 @@
+import { countedScoreRecords as exportScoreEligibility, hasScore, scoreNumber, scoreTotals as scoreExportTotals } from "./scoreStats.js";
+export { exportScoreEligibility, scoreExportTotals };
 import { localDateKey } from "./dateRange.js";
 import {
-  normalizeDurationMinutes, readingCellText, readNoteMeta, recordTitle, recordTypeLabel,
+  normalizeDurationMinutes, readingCellText, recordTitle, recordTypeLabel,
   recordVariantLabel, recordYear, stripNoteMeta
 } from "./recordDisplay.js";
 import { byId } from "./sorting.js";
@@ -30,72 +32,6 @@ export function withinExportDates(record, from, to) {
   return Boolean(day && (!from || day >= from) && (!to || day <= to));
 }
 
-function numberValue(value) {
-  if ((typeof value !== "number" && typeof value !== "string") || String(value).trim() === "") return null;
-  const number = Number(value);
-  return Number.isFinite(number) && number >= 0 ? number : null;
-}
-
-function hasScore(record) {
-  return numberValue(record.score) !== null && numberValue(record.fullScore) > 0;
-}
-
-function compositeSourceIds(record) {
-  const legacy = readNoteMeta(record.note, "composite")?.sources;
-  const snapshots = Array.isArray(record.compositeSources) ? record.compositeSources : [];
-  const ids = Array.isArray(record.compositeSourceIds) ? record.compositeSourceIds : [];
-  return [...ids, ...snapshots.map(item => item?.id), ...(Array.isArray(legacy) ? legacy.map(item => item?.id) : [])]
-    .filter(id => id !== null && id !== undefined && id !== "").map(String);
-}
-
-// Decide once for the final selection. Every subject sheet and matrix group uses that same decision.
-export function exportScoreEligibility(records) {
-  const included = new Set();
-  const usedIds = new Set();
-  const composites = [];
-  for (const record of records) {
-    if (!hasScore(record)) continue;
-    if (record.recordType === "composite") composites.push(record);
-    else {
-      included.add(record);
-      if (record.id != null) usedIds.add(String(record.id));
-    }
-  }
-  composites.sort((a, b) =>
-    String(b.date || "").localeCompare(String(a.date || "")) ||
-    String(b.createdAt || "").localeCompare(String(a.createdAt || "")) || byId(a, b)
-  );
-  for (const record of composites) {
-    const sources = compositeSourceIds(record);
-    if (sources.some(id => usedIds.has(id))) continue;
-    included.add(record);
-    if (record.id != null) usedIds.add(String(record.id));
-    for (const id of sources) usedIds.add(id);
-  }
-  return included;
-}
-
-export function scoreExportTotals(records, included) {
-  let score = 0;
-  let full = 0;
-  let count = 0;
-  let overlap = 0;
-  let minutes = null;
-  for (const record of records) {
-    if (!included.has(record)) {
-      if (hasScore(record)) overlap++;
-      continue;
-    }
-    score += Number(record.score);
-    full += Number(record.fullScore);
-    count++;
-    const duration = normalizeDurationMinutes(record.durationMinutes);
-    if (duration !== "") minutes = (minutes ?? 0) + duration;
-  }
-  return { rows: records.length, count, overlap, unscored: records.length - count - overlap,
-    score, full, rate: full ? score / full : null, minutes };
-}
-
 export function exportFieldValue(key, record, subjectMap, included) {
   switch (key) {
     case "subject": return subjectMap.get(record.subjectId)?.name || "未分类";
@@ -107,9 +43,9 @@ export function exportFieldValue(key, record, subjectMap, included) {
     }
     case "type": return recordTypeLabel(record);
     case "variant": return recordVariantLabel(record);
-    case "scoreText": return scorePair(numberValue(record.score), numberValue(record.fullScore));
-    case "score": return numberValue(record.score);
-    case "fullScore": return numberValue(record.fullScore);
+    case "scoreText": return scorePair(scoreNumber(record.score), scoreNumber(record.fullScore));
+    case "score": return scoreNumber(record.score);
+    case "fullScore": return scoreNumber(record.fullScore);
     case "rate": return hasScore(record) ? Number(record.score) / Number(record.fullScore) : null;
     case "counted": return included.has(record) ? "计入统计" : hasScore(record) ? "合成来源重叠" : "缺少有效分数";
     case "exerciseBook": return record.exerciseBookName || "";

@@ -1,34 +1,27 @@
 <script setup>
 import { computed, ref } from "vue";
+import ReviewedMistakes from "./ReviewedMistakes.vue";
+import { emptyStudyDay } from "../utils/studyActivity";
 import { localDateKey } from "../utils/dateRange";
 
 const props = defineProps({
-  records: { type: Array, required: true },
-  mistakes: { type: Array, required: true },
-  today: { type: String, required: true },
-  subjectId: { type: String, default: "" }
+  activity: { type: Map, required: true },
+  today: { type: String, required: true }
 });
 const selected = ref("");
 const weekdays = ["日", "一", "二", "三", "四", "五", "六"];
 const days = computed(() => {
-  const entries = new Map();
+  const entries = [];
   const cursor = new Date(props.today + "T12:00:00");
   cursor.setDate(cursor.getDate() - 6);
   for (let index = 0; index < 7; index += 1) {
     const key = localDateKey(cursor);
-    entries.set(key, { key, weekday: weekdays[cursor.getDay()], records: 0, mistakes: 0 });
+    entries.push({ key, weekday: weekdays[cursor.getDay()], ...(props.activity.get(key) || emptyStudyDay()) });
     cursor.setDate(cursor.getDate() + 1);
   }
-  for (const [rows, field, counter] of [[props.records, "date", "records"], [props.mistakes, "createdAt", "mistakes"]]) {
-    for (const row of rows) {
-      if (props.subjectId && row.subjectId !== props.subjectId) continue;
-      const day = entries.get(localDateKey(row[field]));
-      if (day) day[counter] += 1;
-    }
-  }
-  return [...entries.values()];
+  return entries;
 });
-const peak = computed(() => Math.max(1, ...days.value.map((day) => day.records + day.mistakes)));
+const peak = computed(() => Math.max(1, ...days.value.map((day) => day.records + day.mistakes + day.reviews.length)));
 const active = computed(() => days.value.find((day) => day.key === selected.value) || days.value.at(-1));
 </script>
 
@@ -37,14 +30,15 @@ const active = computed(() => days.value.find((day) => day.key === selected.valu
     <figcaption><strong>近 7 天记录</strong><span>{{ active.key.slice(5).replace("-", "/") }}</span></figcaption>
     <div class="week-days" role="group" aria-label="选择日期">
       <button v-for="day in days" :key="day.key" type="button" :aria-pressed="day.key === active.key"
-        :aria-label="`${day.key}，${day.records} 条成绩，${day.mistakes} 道错题`" @click="selected = day.key">
+        :aria-label="`${day.key}，${day.records} 条成绩，${day.mistakes} 道错题，重做 ${day.reviews.length} 题`" @click="selected = day.key">
         <span class="week-track" aria-hidden="true">
-          <i :class="{ empty: !day.records && !day.mistakes }" :style="{ height: `${(day.records + day.mistakes) / peak * 100}%` }"></i>
+          <i :class="{ empty: !day.records && !day.mistakes && !day.reviews.length }" :style="{ height: `${(day.records + day.mistakes + day.reviews.length) / peak * 100}%` }"></i>
         </span>
         <span>{{ day.key === today ? "今" : day.weekday }}</span>
       </button>
     </div>
-    <p aria-live="polite">{{ active.records }} 条成绩 · {{ active.mistakes }} 道新增错题</p>
+    <p aria-live="polite">{{ active.records }} 条成绩 · {{ active.mistakes }} 道新增错题 · 重做 {{ active.reviews.length }} 题</p>
+    <ReviewedMistakes :mistakes="active.reviews" />
   </figure>
 </template>
 

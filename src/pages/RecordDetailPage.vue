@@ -2,6 +2,8 @@
 import { computed, ref } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import { ArrowLeft, Award, BookOpen, Edit3, FileText, Layers, Target, Timer, Trash2, X } from "@lucide/vue";
+import PaperComparison from "../components/PaperComparison.vue";
+import { previousSeriesPaper } from "../utils/paperIdentity";
 import RecordForm from "../components/RecordForm.vue";
 import DsPageHeader from "../components/ds/DsPageHeader.vue";
 import DsSection from "../components/ds/DsSection.vue";
@@ -9,7 +11,7 @@ import DsStatCard from "../components/ds/DsStatCard.vue";
 import { useConfirm } from "../composables/useConfirm";
 import { confirmDiscardChanges } from "../composables/useUnsavedChanges";
 import { useTrackerStore } from "../stores/tracker";
-import { READING_PART_FULL, formatDuration, normalizeDurationMinutes, readingCorrectTotal } from "../utils/recordDisplay";
+import { READING_PART_FULL, formatDuration, normalizeDurationMinutes, readingCorrectTotal, recordTitle as displayTitle } from "../utils/recordDisplay";
 
 const route = useRoute();
 const router = useRouter();
@@ -20,13 +22,8 @@ const isRemoving = ref(false);
 
 const record = computed(() => store.records.find((item) => item.id === route.params.id));
 const relatedMistakes = computed(() => store.mistakes.filter((item) => item.sourceRecordId === route.params.id));
-const recordTitle = computed(() => {
-  if (!record.value) return "";
-  if (record.value.recordType !== "exercise") return record.value.paperName;
-  return [record.value.exerciseBookName || record.value.paperName, record.value.exercisePage ? `P${record.value.exercisePage}` : "", record.value.exerciseQuestion ? `第 ${record.value.exerciseQuestion} 题` : ""]
-    .filter(Boolean)
-    .join(" · ");
-});
+const recordTitle = computed(() => record.value ? displayTitle(record.value) : "");
+const previousPaper = computed(() => previousSeriesPaper(record.value, store.records));
 const recordVariantText = computed(() => recordVariantLabel(record.value));
 const recordTypeText = computed(() => {
   if (record.value?.recordType === "composite") return "合成";
@@ -186,6 +183,8 @@ function sourceChanged(source) {
           />
         </section>
 
+        <PaperComparison v-if="previousPaper" :current="record" :previous="previousPaper" :mistakes="store.mistakes" />
+
         <DsSection
           v-if="readingParts"
           title="英语阅读"
@@ -239,9 +238,9 @@ function sourceChanged(source) {
       </template>
     </template>
 
-    <DsSection title="关联错题" description="来自这条成绩的错题会出现在这里">
+    <DsSection v-if="record" title="关联错题" description="来自这条成绩的错题会出现在这里">
       <template #actions>
-        <RouterLink class="text-link" to="/mistakes">新增错题</RouterLink>
+        <RouterLink class="text-link" :to="{ name: 'mistakes', query: { recordId: record.id } }">新增错题</RouterLink>
       </template>
       <div class="card-list">
         <RouterLink v-for="item in relatedMistakes" :key="item.id" class="list-card" :to="`/mistakes/${item.id}`">

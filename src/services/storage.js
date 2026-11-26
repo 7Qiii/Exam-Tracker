@@ -1,6 +1,6 @@
 import Dexie from "dexie";
 import { toRaw } from "vue";
-import { legacyReviewHistory, mergeReviewHistory } from "../utils/mistakeReview.js";
+import { legacyReviewHistory, mergeReviewHistory, recordedReviews } from "../utils/mistakeReview.js";
 import { BACKUP_TABLES, BACKUP_VERSION, BackupImportError, backupTimestamp } from "./backup.js";
 
 export const db = new Dexie("exam-tracker-v3");
@@ -16,7 +16,7 @@ db.version(2).stores({ deletedRecords: "id" });
 db.version(3).stores({}).upgrade((transaction) =>
   transaction.table("mistakes").toCollection().modify((mistake) => {
     const legacy = legacyReviewHistory(mistake.id);
-    if (legacy.length) mistake.reviewHistory = mergeReviewHistory(mistake.reviewHistory, legacy);
+    if (legacy.length) mistake.reviewHistory = mergeReviewHistory(recordedReviews(mistake), legacy);
   })
 );
 
@@ -320,7 +320,7 @@ async function planPortableImport(backup, { merge = true, restoreDeleted = false
       const local = existing.get(row.id);
       const keepLocal = merge && local && !canUpdateFromBackup(table, local, row);
       const history = merge && local && table === "mistakes"
-        ? mergeReviewHistory(local.reviewHistory, row.reviewHistory) : null;
+        ? mergeReviewHistory(recordedReviews(local), recordedReviews(row)) : null;
       if (keepLocal && (!history || JSON.stringify(history) === JSON.stringify(local.reviewHistory || []))) {
         stats.skipped += 1;
         continue;

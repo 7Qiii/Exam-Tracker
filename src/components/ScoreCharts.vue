@@ -13,6 +13,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { ChartLine } from "@lucide/vue";
 import DsEmptyState from "./ds/DsEmptyState.vue";
 import { useTrackerStore } from "../stores/tracker";
+import { countedScoreRecords } from "../utils/scoreStats";
 import { isInDateRange } from "../utils/dateRange";
 
 const props = defineProps({
@@ -56,7 +57,7 @@ const scopedRecords = computed(() => {
     list = list.filter((record) => (record.recordType || "paper") === "paper" && normalizePaperVariant(record) === props.paperVariant);
   }
   list = list.filter((record) => isInDateRange(record.date, props.rangeDays));
-  return [...list].sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.createdAt || "").localeCompare(String(b.createdAt || "")) || String(a.id).localeCompare(String(b.id)));
+  return [...countedScoreRecords(list)].sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.createdAt || "").localeCompare(String(b.createdAt || "")) || String(a.id).localeCompare(String(b.id)));
 });
 
 const hasTrendData = computed(() => scopedRecords.value.length > 0);

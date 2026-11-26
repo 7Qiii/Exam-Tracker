@@ -119,6 +119,26 @@ try {
     await page.waitForFunction(() => !location.hash.includes("new=1"));
   }
   console.log("PASS daily activity counts, subject scoping, narrow-screen search, keyboard focus and both home-screen shortcuts");
+  const form = page.locator(".mistake-form-anchor form");
+  const title = form.getByRole("textbox", { name: "错题标题" });
+  for (const [id, draft] of [["late-blank", ""], ["late-edited", "手写草稿"]]) {
+    const url = new URL(page.url());
+    url.hash = "/mistakes?recordId=" + id;
+    await page.goto(url.href);
+    await page.waitForFunction(() => !location.hash.includes("recordId="));
+    if (draft) await title.fill(draft);
+    await page.evaluate(id => {
+      window.dashboardStore.records.push({ id, paperName: "异步载入试卷", subjectId: "cs408", score: 100, fullScore: 150 });
+    }, id);
+    await form.getByText(/关联成绩.*异步载入试卷/).waitFor();
+    assert.equal(await title.inputValue(), draft || "异步载入试卷 错题");
+    assert.equal(await form.getByRole("combobox", { name: /^科目/ }).inputValue(), "cs408");
+  }
+  await page.getByRole("button", { name: "收起表单" }).click();
+  const discard = page.getByRole("dialog");
+  await discard.getByRole("button", { name: "继续编辑" }).click();
+  assert.equal(await title.inputValue(), "手写草稿");
+  console.log("PASS late linked paper, draft preservation and discard protection");
   assert.deepEqual(errors, []);
   console.log("PASS subject filters, empty state, chart disposal and recreation, all-time range");
 } finally {

@@ -70,6 +70,12 @@ try {
   assert.equal(saved.nextReviewAt, "");
   console.log("PASS independent mastery, review scheduling, serialized writes and transaction rollback");
 
+  await db.mistakes.put({ ...rows[1], id: "legacy-day", reviewedAt: "2025-10-31" });
+  await store.completeMistakeReview("legacy-day", "none");
+  const legacyDay = await db.mistakes.get("legacy-day");
+  assert.deepEqual(legacyDay.reviewHistory.at(-1), { at: "2025-10-31", status: "已复习" });
+  assert.equal(inspectBackupPayload({ mistakes: [legacyDay] }).rejected.mistakes, 0);
+
   const archive = await exportPortableData();
   await replaceAllData(reactive(archive));
   const options = { merge: false, cloudConfigured: false };

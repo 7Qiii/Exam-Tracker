@@ -31,6 +31,8 @@ import {
   Timer,
   Upload
 } from "@lucide/vue";
+import { ratePercent, scoreTotals } from "../utils/scoreStats";
+import { buildStudyActivity, studyStreak } from "../utils/studyActivity";
 import ContributionHeatmap from "../components/ContributionHeatmap.vue";
 import StudyWeek from "../components/StudyWeek.vue";
 import BackupImportControl from "../components/BackupImportControl.vue";
@@ -46,7 +48,7 @@ import { useTrackerStore } from "../stores/tracker";
 import { useLocalDay } from "../composables/useLocalDay";
 import { isReviewDue } from "../utils/mistakeReview";
 import { formatDuration } from "../utils/recordDisplay";
-import { isInDateRange, localDateKey } from "../utils/dateRange";
+import { isInDateRange } from "../utils/dateRange";
 import { downloadBackup } from "../utils/downloadBackup";
 
 const store = useTrackerStore();
@@ -143,44 +145,18 @@ const scopedMistakes = computed(() =>
  * 核心指标
  * ------------------------------------------------------------------ */
 
-const totalScore = computed(() => scopedRecords.value.reduce((sum, record) => sum + Number(record.score || 0), 0));
-const totalFullScore = computed(() => scopedRecords.value.reduce((sum, record) => sum + Number(record.fullScore || 0), 0));
-const averageRate = computed(() => (totalFullScore.value ? Math.round((totalScore.value / totalFullScore.value) * 100) : 0));
+const scores = computed(() => scoreTotals(scopedRecords.value));
 
 const weekCount = computed(() => {
   return scopedRecords.value.filter((record) => isInDateRange(record.date, 7)).length;
 });
 
-const activeDays = computed(() => studyDays.value.size);
+const activity = computed(() => buildStudyActivity(store.records, store.mistakes, selectedSubject.value));
+const scopedActivity = computed(() => new Map([...activity.value].filter(([key]) => inRange(key))));
+const activeDays = computed(() => scopedActivity.value.size);
+const streak = computed(() => studyStreak(scopedActivity.value, todayKey.value));
 
 const pendingMistakes = computed(() => scopedMistakes.value.filter((mistake) => (mistake.status || "待复盘") !== "已掌握"));
-
-/** 连续学习天数：把成绩和错题都算作「学习过」 */
-const studyDays = computed(() => {
-  const days = new Set();
-  scopedRecords.value.forEach((record) => {
-    const key = localDateKey(record.date);
-    if (key) days.add(key);
-  });
-  scopedMistakes.value.forEach((mistake) => {
-    const key = localDateKey(mistake.createdAt);
-    if (key) days.add(key);
-  });
-  return days;
-});
-
-const streak = computed(() => {
-  let count = 0;
-  const cursor = new Date();
-  cursor.setHours(0, 0, 0, 0);
-  // 今天还没开始不算断档
-  if (!studyDays.value.has(localDateKey(cursor))) cursor.setDate(cursor.getDate() - 1);
-  while (studyDays.value.has(localDateKey(cursor))) {
-    count += 1;
-    cursor.setDate(cursor.getDate() - 1);
-  }
-  return count;
-});
 
 const metrics = computed(() => [
   {
@@ -193,9 +169,9 @@ const metrics = computed(() => [
   {
     label: "平均得分率",
     icon: Target,
-    value: averageRate.value,
+    value: ratePercent(scores.value.rate),
     unit: "%",
-    hint: totalFullScore.value ? `累计 ${totalScore.value} / ${totalFullScore.value} 分` : "还没有可统计的分数"
+    hint: scores.value.full ? `累计 ${scores.value.score} / ${scores.value.full} 分` : "还没有可统计的分数"
   },
   {
     label: "错题待复盘",
@@ -217,8 +193,7 @@ const metrics = computed(() => [
  * 今日数据：只用于底部脚注的「今天已学习」
  * ------------------------------------------------------------------ */
 
-const todayRecords = computed(() => store.records.filter((record) => record.date === todayKey.value));
-const todayMinutes = computed(() => todayRecords.value.reduce((sum, record) => sum + (Number(record.durationMinutes) || 0), 0));
+const todayActivity = computed(() => activity.value.get(todayKey.value));
 
 const backupAgeDays = computed(() => {
   if (!store.lastBackupAt) return null;
@@ -232,10 +207,13 @@ const todayLabel = computed(() =>
 );
 
 const welcomeHint = computed(() => {
-  const records = todayRecords.value.filter((item) => !selectedSubject.value || item.subjectId === selectedSubject.value);
-  if (!records.length) return "今天还没有成绩记录。";
-  const minutes = records.reduce((total, item) => total + (Number(item.durationMinutes) || 0), 0);
-  return `今天已记录 ${records.length} 次练习${minutes ? "，共 " + formatStudyDuration(minutes) : ""}。`;
+  const day = todayActivity.value;
+  if (!day) return "今天还没有学习记录。";
+  const parts = [];
+  if (day.records) parts.push(`记录 ${day.records} 次练习`);
+  if (day.mistakes) parts.push(`新增 ${day.mistakes} 道错题`);
+  if (day.reviews.length) parts.push(`重做 ${day.reviews.length} 题`);
+  return `今天已${parts.join("，")}。`;
 });
 
 const rangeLabel = computed(() => rangeOptions.find((item) => item.value === rangeDays.value)?.label || "全部");
@@ -380,7 +358,7 @@ function onBackupImported(message, warning) {
             </RouterLink>
           </div>
         </div>
-        <StudyWeek :records="store.records" :mistakes="store.mistakes" :subject-id="selectedSubject" :today="todayKey" />
+        <StudyWeek :activity="activity" :today="todayKey" />
       </div>
     </section>
 
@@ -514,20 +492,20 @@ function onBackupImported(message, warning) {
          需要看节奏时点标题展开，展开状态记在本地。 -->
     <DsSection
       title="学习贡献"
-      :description="isHeatmapOpen ? `最近 ${rangeDays || 365} 天 · 成绩与错题都计入` : '点标题展开，看最近的学习节奏'"
+      :description="isHeatmapOpen ? `最近 ${rangeDays || 365} 天 · 成绩、新增错题与重做` : '点标题展开，看最近的学习节奏'"
       collapsible
       :collapsed="!isHeatmapOpen"
       @update:collapsed="isHeatmapOpen = !$event"
     >
-      <ContributionHeatmap :records="scopedRecords" :mistakes="scopedMistakes" :days="rangeDays || 365" />
+      <ContributionHeatmap :activity="scopedActivity" :today="todayKey" :days="rangeDays || 365" />
     </DsSection>
 
     <p class="dashboard-footnote">
       <CalendarDays :size="14" />
       数据保存在本机浏览器；<RouterLink to="/backup">定期导出备份</RouterLink>可以避免清缓存后丢失。
-      <template v-if="todayRecords.length">
+      <template v-if="todayActivity?.minutes">
         <Timer :size="14" />
-        今天已学习 {{ formatStudyDuration(todayMinutes) }}。
+        今天已学习 {{ formatStudyDuration(todayActivity.minutes) }}。
       </template>
     </p>
     <ExportDialog

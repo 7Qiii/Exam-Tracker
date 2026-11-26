@@ -19,7 +19,7 @@ import { useConfirm } from "../composables/useConfirm";
 import { useLocalDay } from "../composables/useLocalDay";
 import { confirmDiscardChanges } from "../composables/useUnsavedChanges";
 import { useTrackerStore } from "../stores/tracker";
-import { isReviewDue, REVIEW_HISTORY_LIMIT, reviewDateKey } from "../utils/mistakeReview";
+import { isReviewDue, recordedReviews, REVIEW_HISTORY_LIMIT, reviewDateKey } from "../utils/mistakeReview";
 import { MISTAKE_STATUS_OPTIONS, filterAndSortMistakes, readMistakeFilters, readMistakePage, toMistakeQuery } from "../utils/mistakeQueue";
 
 const route = useRoute();
@@ -92,7 +92,7 @@ function imageSrc(image) {
   return imageSources.value[image.id] || "";
 }
 
-const reviewLog = computed(() => mistake.value?.reviewHistory || []);
+const reviewLog = computed(() => recordedReviews(mistake.value));
 const reviewCountText = computed(() => reviewLog.value.length < REVIEW_HISTORY_LIMIT
   ? `已复习 ${reviewLog.value.length} 次` : `已保存最近 ${REVIEW_HISTORY_LIMIT} 次复习`);
 const scheduledDay = computed(() => reviewDateKey(mistake.value?.nextReviewAt));
@@ -218,6 +218,7 @@ onBeforeUnmount(() => {
 });
 
 function formatDateTime(value) {
+  if (value.length === 10) return value;
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
   return date.toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });

@@ -74,3 +74,29 @@ export function paperGroupName(value, { mergeYears = false } = {}) {
   const identity = parsePaperIdentity(value);
   return mergeYears ? identity.series : identity.label;
 }
+
+/** Nearest recorded lower sequence in the same subject and edition. For retakes use the latest entry. */
+export function previousSeriesPaper(current, records) {
+  const isPaper = row => row && (!row.recordType || ["paper", "composite"].includes(row.recordType));
+  if (!isPaper(current) || !current.subjectId) return null;
+  const identity = parsePaperIdentity(current.paperName);
+  if (!(identity.sequence > 1)) return null;
+  const seriesKey = name => name.replace(/\s+/g, "").toLowerCase();
+  const series = seriesKey(identity.series);
+  let best = null;
+  let bestSequence = 0;
+  for (const row of records) {
+    if (!isPaper(row) || row.id === current.id || row.subjectId !== current.subjectId) continue;
+    const candidate = parsePaperIdentity(row.paperName);
+    if (!(candidate.sequence > 0 && candidate.sequence < identity.sequence) || candidate.sequence < bestSequence ||
+      candidate.year !== identity.year || seriesKey(candidate.series) !== series) continue;
+    if (candidate.sequence === bestSequence) {
+      const order = String(row.date || "").localeCompare(String(best.date || "")) ||
+        String(row.createdAt || "").localeCompare(String(best.createdAt || "")) || String(row.id).localeCompare(String(best.id));
+      if (order <= 0) continue;
+    }
+    best = row;
+    bestSequence = candidate.sequence;
+  }
+  return best;
+}

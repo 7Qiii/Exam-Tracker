@@ -1,4 +1,5 @@
 <script setup>
+import { ratePercent, scoreTotals } from "../utils/scoreStats";
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import {
@@ -134,15 +135,13 @@ const compositePageCount = computed(() => Math.max(1, Math.ceil(selectedRecords.
 const pagedCompositeRows = computed(() => selectedCompositeRows.value.slice((compositePage.value - 1) * pageSize, compositePage.value * pageSize));
 const selectedAverageStats = computed(() => {
   const records = selectedRecords.value;
-  const scoredRecords = records.filter((record) => normalizeScoreValue(record.fullScore) > 0);
-  const totalScore = scoredRecords.reduce((sum, record) => sum + normalizeScoreValue(record.score), 0);
-  const totalFullScore = scoredRecords.reduce((sum, record) => sum + normalizeScoreValue(record.fullScore), 0);
+  const totals = scoreTotals(records);
   const durations = records
     .map((record) => normalizeDurationMinutes(record.durationMinutes))
     .filter((value) => value !== "");
-  const avgScore = scoredRecords.length ? totalScore / scoredRecords.length : 0;
-  const avgFullScore = scoredRecords.length ? totalFullScore / scoredRecords.length : 0;
-  const avgRate = totalFullScore > 0 ? Math.round((totalScore / totalFullScore) * 100) : 0;
+  const avgScore = totals.count ? totals.score / totals.count : 0;
+  const avgFullScore = totals.count ? totals.full / totals.count : 0;
+  const avgRate = ratePercent(totals.rate);
   const avgDuration = durations.length ? Math.round(durations.reduce((sum, value) => sum + Number(value), 0) / durations.length) : "";
   const subjectName = selectedSubjectCount.value === 1 && records.length ? store.subjectName(records[0].subjectId) : "多科目";
   return {
@@ -151,9 +150,9 @@ const selectedAverageStats = computed(() => {
     avgRate,
     avgDuration,
     count: records.length,
-    scoredCount: scoredRecords.length,
+    scoredCount: totals.count,
     subjectName,
-    isReady: records.length > 0 && selectedSubjectCount.value === 1 && scoredRecords.length > 0
+    isReady: records.length > 0 && selectedSubjectCount.value === 1 && totals.count > 0
   };
 });
 const compositeSummary = computed(() => {
@@ -173,10 +172,8 @@ const defaultCompositeName = computed(() => {
 });
 const dashboardStats = computed(() => {
   const records = filteredRecords.value;
-  const scoredRecords = records.filter((record) => normalizeScoreValue(record.fullScore) > 0);
-  const totalScore = scoredRecords.reduce((sum, record) => sum + normalizeScoreValue(record.score), 0);
-  const totalFullScore = scoredRecords.reduce((sum, record) => sum + normalizeScoreValue(record.fullScore), 0);
-  const scoreRate = totalFullScore > 0 ? Math.round((totalScore / totalFullScore) * 100) : 0;
+  const { score: totalScore, full: totalFullScore, rate } = scoreTotals(records);
+  const scoreRate = ratePercent(rate);
   const timedDurations = records
     .map((record) => normalizeDurationMinutes(record.durationMinutes))
     .filter((value) => value !== "");

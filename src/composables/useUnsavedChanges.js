@@ -45,7 +45,7 @@ function setDirty(token, value) {
  * 必须在 setup 里调用（用了 onBeforeUnmount）。
  */
 export function useUnsavedForm(isDirty) {
-  const token = {};
+  const token = Symbol("unsaved-form");
   // flush: "sync" 不能省。保存成功后表单会立刻 resetDirty() 再 emit("saved")，
   // 父组件同步地把表单关掉、顺手问一句 confirmDiscardChanges()。默认的 pre
   // 刷新是异步的，那一刻 dirtyTokens 里还留着这个 token —— 结果就是「刚存完

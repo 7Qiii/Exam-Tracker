@@ -18,7 +18,7 @@ import { BackupImportError, backupTimestamp, inspectBackupPayload } from "../ser
 import { compressImage } from "../services/imageTools";
 import { compareByTimeThenId } from "../utils/sorting";
 import { localDateKey } from "../utils/dateRange";
-import { mergeReviewHistory, nextReviewDate } from "../utils/mistakeReview";
+import { mergeReviewHistory, nextReviewDate, recordedReviews } from "../utils/mistakeReview";
 import { appendNoteMeta, normalizeReadingParts, readingPartsFromRecord, recordTitle, stripNoteMeta } from "../utils/recordDisplay";
 import { uploadMistakeImage } from "../services/r2";
 import {
@@ -462,30 +462,33 @@ export const useTrackerStore = defineStore("tracker", () => {
       createdAt: now,
       updatedAt: now
     };
+    const entries = await prepareMistakeImages(mistake.id, files);
     await writeRecordChanges(async () => {
-      await db.mistakes.put(mistake);
+      await db.transaction("rw", db.mistakes, db.images, async () => {
+        await db.mistakes.put(mistake);
+        await addImageEntries(entries);
+      });
       mistakes.value.unshift(mistake);
+      images.value.push(...entries);
     });
     scheduleAutoSync(250, true);
-    if (files.length) {
-      const saved = await saveMistakeImages(mistake.id, files);
-      images.value.push(...saved);
-    }
-    notify(files.length ? "错题已保存，图片正在后台同步。" : "错题已保存。", "success");
+    notify("错题已保存。", "success");
     return mistake;
   }
 
-  async function saveMistakeChange(id, change) {
+  async function saveMistakeChange(id, change, entries = []) {
     await writeRecordChanges(async () => {
-      const saved = await db.transaction("rw", db.mistakes, async () => {
+      const saved = await db.transaction("rw", db.mistakes, db.images, async () => {
         const item = await db.mistakes.get(id);
         if (!item) throw new Error("这道错题已被删除。");
         const now = new Date();
         const next = { ...item, ...change(item, now), pendingSync: true, updatedAt: now.toISOString() };
         await db.mistakes.put(next);
+        await addImageEntries(entries);
         return next;
       });
       mistakes.value = upsertById(mistakes.value, saved);
+      images.value.push(...entries);
     });
     scheduleAutoSync(250, true);
   }
@@ -496,7 +499,7 @@ export const useTrackerStore = defineStore("tracker", () => {
       return {
         reviewedAt: at,
         nextReviewAt: nextReviewDate(choice, item.nextReviewAt, localDateKey(now)),
-        reviewHistory: mergeReviewHistory([{ at, status: item.status || "待复盘" }], item.reviewHistory)
+        reviewHistory: mergeReviewHistory([{ at, status: item.status || "待复盘" }], recordedReviews(item))
       };
     });
   }
@@ -507,12 +510,9 @@ export const useTrackerStore = defineStore("tracker", () => {
   }
 
   async function updateMistake(id, patch, files = []) {
-    await saveMistakeChange(id, () => patch);
-    if (files.length) {
-      const saved = await saveMistakeImages(id, files);
-      images.value.push(...saved);
-    }
-    notify(files.length ? "错题已保存，新增图片正在后台同步。" : "错题已保存。", "success");
+    const entries = await prepareMistakeImages(id, files);
+    await saveMistakeChange(id, () => patch, entries);
+    notify("错题已保存。", "success");
   }
 
   async function removeMistake(id) {
@@ -861,8 +861,8 @@ export const useTrackerStore = defineStore("tracker", () => {
     return "";
   }
 
-  async function saveMistakeImages(mistakeId, files) {
-    const entries = await Promise.all(
+  function prepareMistakeImages(mistakeId, files) {
+    return Promise.all(
       [...files].map(async (original) => {
         const compressed = await compressImage(original);
         return {
@@ -881,27 +881,6 @@ export const useTrackerStore = defineStore("tracker", () => {
         };
       })
     );
-
-    await addImageEntries(entries);
-
-    if (!user.value || !supabase) {
-      return entries;
-    }
-
-    const session = await getSession();
-    const token = session?.access_token;
-    if (!token) {
-      await markImagesUploadFailed(entries, "登录状态已过期，请重新登录后再同步。");
-      return entries.map((entry) => ({ ...entry, pendingUpload: false, uploadError: "登录状态已过期，请重新登录后再同步。" }));
-    }
-
-    window.setTimeout(() => {
-      entries.forEach((entry) => {
-        uploadImageInBackground(entry, mistakeId, token);
-      });
-    });
-
-    return entries;
   }
 
   async function uploadImageInBackground(entry, mistakeId, token) {

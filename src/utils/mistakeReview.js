@@ -26,9 +26,15 @@ export function nextReviewDate(choice, existing, today) {
 }
 
 export function validReviewEntry(entry) {
-  return entry && typeof entry.status === "string" && entry.status.length > 0 && entry.status.length <= 64 &&
-    typeof entry.at === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(entry.at) &&
-    Number.isFinite(Date.parse(entry.at));
+  return Boolean(entry && typeof entry.status === "string" && entry.status.length > 0 && entry.status.length <= 64 &&
+    reviewDateKey(entry.at));
+}
+
+export function recordedReviews(mistake) {
+  const history = Array.isArray(mistake?.reviewHistory) ? mistake.reviewHistory.filter(validReviewEntry) : [];
+  if (history.length || !reviewDateKey(mistake?.reviewedAt)) return history;
+  // A legacy archive may know the day but have no timestamp or mastery rating.
+  return [{ at: mistake.reviewedAt, status: "已复习" }];
 }
 
 export function mergeReviewHistory(...histories) {
@@ -36,7 +42,7 @@ export function mergeReviewHistory(...histories) {
   for (const history of histories) {
     for (const entry of history || []) {
       if (!validReviewEntry(entry)) continue;
-      const at = new Date(entry.at).toISOString();
+      const at = entry.at.length === 10 ? entry.at : new Date(entry.at).toISOString();
       entries.set(at + "|" + entry.status, { at, status: entry.status });
     }
   }
