@@ -66,6 +66,7 @@ const router = createRouter({
   routes: [
     { path: "/", name: "dashboard", component: DashboardPage },
     { path: "/login", name: "login", component: LoginPage },
+    { path: "/drafts/:id", name: "draft", component: () => import("../pages/DraftPage.vue") },
     { path: "/records", name: "records", component: RecordsPage },
     { path: "/records/:id", name: "record-detail", component: RecordDetailPage },
     { path: "/mistakes", name: "mistakes", component: MistakesPage },

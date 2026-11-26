@@ -1,4 +1,5 @@
-const CACHE_NAME = "exam-tracker-vue-cache-v4";
+const STUDY_FILES = [];
+const CACHE_NAME = "exam-tracker-vue-cache-" + (STUDY_FILES.find(path => /^\/assets\/index-.*\.js$/.test(path))?.split("/").pop() || "dev-v5");
 // 图标一并预缓存：装到桌面后即使离线，主屏幕图标也要能正常显示
 const ASSETS = [
   "/",
@@ -7,7 +8,8 @@ const ASSETS = [
   "/apple-touch-icon.png",
   "/icon-192.png",
   "/icon-512.png",
-  "/icon-maskable-512.png"
+  "/icon-maskable-512.png",
+  ...STUDY_FILES
 ];
 
 /**
@@ -47,7 +49,8 @@ self.addEventListener("fetch", (event) => {
 
   if (isImmutable(url)) {
     event.respondWith(
-      caches.match(event.request).then(
+      // Build assets are content-addressed, regardless of the request Origin header.
+      caches.match(event.request, { ignoreVary: true }).then(
         (cached) =>
           cached ||
           fetch(event.request).then((response) => {

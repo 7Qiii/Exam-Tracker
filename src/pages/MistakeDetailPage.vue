@@ -19,6 +19,7 @@ import { useConfirm } from "../composables/useConfirm";
 import { useLocalDay } from "../composables/useLocalDay";
 import { confirmDiscardChanges } from "../composables/useUnsavedChanges";
 import { useTrackerStore } from "../stores/tracker";
+import { imageRole, imageRoles } from "../utils/imageRoles";
 import { isReviewDue, recordedReviews, REVIEW_HISTORY_LIMIT, reviewDateKey } from "../utils/mistakeReview";
 import { MISTAKE_STATUS_OPTIONS, filterAndSortMistakes, readMistakeFilters, readMistakePage, toMistakeQuery } from "../utils/mistakeQueue";
 
@@ -39,6 +40,11 @@ const mistake = computed(() => store.mistakes.find((item) => item.id === route.p
 const images = computed(() =>
   mistake.value ? store.images.filter((item) => item.ownerType === "mistake" && item.ownerId === mistake.value.id) : []
 );
+
+const revealedImages = ref({});
+const imageGroups = computed(() => Object.entries(imageRoles).map(([role, label]) => ({
+  role, label, items: images.value.filter(item => imageRole(mistake.value?.imageRoles, item.id) === role)
+})).filter(group => group.items.length));
 
 // 只固定顺序。翻题仍读取最新内容，并跳过本轮中途被删除的题。
 const queueIds = ref([]);
@@ -197,6 +203,7 @@ watch(
   () => route.params.id,
   () => {
     showAnalysis.value = false;
+    revealedImages.value = {};
     reviewChoice.value = "";
     completedId.value = "";
     showAllReviews.value = false;
@@ -294,8 +301,17 @@ function formatDateTime(value) {
             <p v-else class="ds-muted">还没有补充题目内容。可以在编辑里粘贴题干、公式或图片说明。</p>
           </article>
 
-          <article v-if="images.length" class="mistake-image-grid">
-            <img v-for="image in images" :key="image.id" :src="imageSrc(image)" :alt="image.name" loading="lazy" />
+          <article v-for="group in imageGroups" :key="group.role" class="reading-block">
+            <div class="reading-block-head">
+              <h3>{{ group.label }}图片 · {{ group.items.length }} 张</h3>
+              <button v-if="group.role !== 'question'" class="secondary-button compact" type="button"
+                :aria-expanded="Boolean(revealedImages[group.role])" @click="revealedImages[group.role] = !revealedImages[group.role]">
+                {{ revealedImages[group.role] ? '收起' : '查看' }}{{ group.label }}图片
+              </button>
+            </div>
+            <div v-if="group.role === 'question' || revealedImages[group.role]" class="mistake-image-grid">
+              <img v-for="image in group.items" :key="image.id" :src="imageSrc(image)" :alt="image.name" loading="lazy" />
+            </div>
           </article>
 
           <article class="reading-block">
@@ -334,7 +350,7 @@ function formatDateTime(value) {
           <div v-if="reviewLog.length" class="review-history">
             <strong>复习历史</strong>
             <div class="review-history-list">
-              <div v-for="entry in (showAllReviews ? reviewLog : reviewLog.slice(0, 5))" :key="entry.at + entry.status" class="review-history-item">
+              <div v-for="entry in (showAllReviews ? reviewLog : reviewLog.slice(0, 5))" :key="entry.id || entry.at + entry.status" class="review-history-item">
                 <strong>{{ entry.status || "已复习" }}</strong>
                 <span>{{ formatDateTime(entry.at) }}</span>
               </div>

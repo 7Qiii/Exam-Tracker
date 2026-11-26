@@ -180,7 +180,7 @@ export function installBrowserEnv({ viteEnv = {} } = {}) {
  * store 是看得见的（ESM 的 import 绑定不可重新赋值，但对象内容可以改）。
  */
 export function stubDatabase(db, { seed = {} } = {}) {
-  const tables = ["subjects", "records", "mistakes", "images", "deletedRecords"];
+  const tables = ["subjects", "records", "mistakes", "images", "deletedRecords", "drafts", "draftFiles"];
   const rows = new Map(tables.map((name) => [name, [...(seed[name] || [])]]));
 
   for (const name of tables) {

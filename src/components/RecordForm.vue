@@ -11,13 +11,15 @@ import {
   readingFilledCount,
   splitDurationMinutes
 } from "../utils/recordDisplay";
+import { useFormDraft } from "../composables/useFormDraft";
 import { useUnsavedFields } from "../composables/useUnsavedChanges";
 import { useTrackerStore } from "../stores/tracker";
 import { parsePaperIdentity } from "../utils/paperIdentity";
 import { localDateKey } from "../utils/dateRange";
 
 const props = defineProps({
-  record: { type: Object, default: null }
+  record: { type: Object, default: null },
+  initialDraft: { type: Object, default: null }
 });
 const emit = defineEmits(["saved"]);
 const store = useTrackerStore();
@@ -57,24 +59,9 @@ const form = reactive({
  * 每一处都能在没保存的情况下被关掉 —— 点「收起录入」、点面板的关闭按钮、
  * 点「科目」换页。实测过三条路径都是**静默丢弃**，填过的内容一声不响就没了。
  *
- * 只列用户真正会输入的字段。科目、满分、卷型、日期都是自动填的
- * （科目取第一个可见科目、满分跟着科目、日期默认今天），算进去的话
- * 表单一打开就是「脏」的 —— 见 composables/useUnsavedChanges.js 里的说明。
+ * 自动填充后记录所有字段的基线，因此只改科目、日期或阅读分篇也能恢复。
  * ------------------------------------------------------------------ */
-const { resetDirty } = useUnsavedFields(form, [
-  "paperName",
-  "exerciseBookName",
-  "exercisePage",
-  "exerciseQuestion",
-  "score",
-  "durationMinutes",
-  "note",
-  // 阅读分篇是数组，useUnsavedFields 比较时会把两边都 String() 成 "5,5,4,5"，
-  // 但基线存的是**数组引用**。所以下面所有改法都必须整个换新数组
-  // （form.readingParts = [...]），就地 form.readingParts[i] = x 会让基线
-  // 跟着一起变，永远判不出「脏」。见 setReadingPart。
-  "readingParts"
-]);
+const { isDirty, resetDirty } = useUnsavedFields(form, Object.keys(form), { onDiscard: () => drafts.clear() });
 
 /* ------------------------------------------------------------------ *
  * 用时：拆成「小时 + 分钟」
@@ -299,7 +286,7 @@ watch(
 
 watch(
   () => form.subjectId,
-  () => {
+  (_, previous) => {
     variantManuallySelected.value = Boolean(props.record);
     if (selectedSubject.value && !props.record) {
       form.fullScore = selectedSubject.value.fullScore;
@@ -316,6 +303,7 @@ watch(
       form.readingParts = Array.from({ length: READING_PART_COUNT }, () => "");
     }
     ensurePaperVariant();
+    if (previous === undefined) resetDirty();
   },
   { immediate: true }
 );
@@ -377,14 +365,17 @@ async function submit(continueAdding = false) {
   };
   isSaving.value = true;
   try {
+    const draft = await drafts.beginCommit();
     if (props.record) {
       await store.updateRecord(props.record.id, {
         ...payload,
         compositeSourceIds: props.record.compositeSourceIds || [],
         compositeSources: props.record.compositeSources || []
-      });
+      }, draft);
+      drafts.committed();
     } else {
-      await store.addRecord(payload);
+      await store.addRecord(payload, draft);
+      drafts.committed();
       if (!continueAdding) {
         resetDirty();
         emit("saved");
@@ -414,6 +405,7 @@ async function submit(continueAdding = false) {
     store.notify(error.message || "成绩保存失败。", "error", 6000);
   } finally {
     isSaving.value = false;
+    await drafts.restart();
   }
 }
 
@@ -434,6 +426,16 @@ function normalizePaperVariant(value, paperName = "") {
   if (/真题|历年|历届/.test(name)) return "true";
   return "";
 }
+const drafts = useFormDraft({
+  context: () => ({ kind: "record", account: store.user?.id || "local", editId: props.record?.id || "", sourceId: "" }),
+  form, dirty: isDirty, initial: props.initialDraft,
+  restore: draft => {
+    Object.assign(form, draft.values);
+    // Subject defaults run on the next Vue tick. Reapply the saved values after that pass.
+    nextTick(() => { Object.assign(form, draft.values); variantManuallySelected.value = Boolean(form.paperVariant); });
+  }
+});
+const draftMessage = drafts.message;
 </script>
 
 <template>
@@ -537,6 +539,7 @@ function normalizePaperVariant(value, paperName = "") {
         <Save :size="17" />{{ isSaving ? "保存中..." : isEditing ? "保存修改" : "保存成绩" }}
       </button>
     </div>
+    <small v-if="draftMessage" role="status">{{ draftMessage }}</small>
   </form>
 </template>
 

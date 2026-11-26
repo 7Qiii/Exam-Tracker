@@ -2,6 +2,7 @@
 import { computed, ref } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import { ArrowLeft, Award, BookOpen, Edit3, FileText, Layers, Target, Timer, Trash2, X } from "@lucide/vue";
+import QuestionScoreEditor from "../components/QuestionScoreEditor.vue";
 import PaperComparison from "../components/PaperComparison.vue";
 import { previousSeriesPaper } from "../utils/paperIdentity";
 import RecordForm from "../components/RecordForm.vue";
@@ -183,6 +184,7 @@ function sourceChanged(source) {
           />
         </section>
 
+        <QuestionScoreEditor :key="record.id" :record="record" />
         <PaperComparison v-if="previousPaper" :current="record" :previous="previousPaper" :mistakes="store.mistakes" />
 
         <DsSection

@@ -1,8 +1,32 @@
+import { readFileSync } from "node:fs";
 import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";
 
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [vue(), {
+    name: "offline-study-forms",
+    apply: "build",
+    enforce: "post",
+    generateBundle(_, bundle) {
+      // Precache the first visit to a draft as well as the route that opened it.
+      const routes = new Set(["DashboardPage", "DraftPage", "RecordsPage", "RecordDetailPage", "MistakesPage", "MistakeDetailPage"]);
+      const assets = new Set();
+      function include(file) {
+        if (assets.has(file)) return;
+        assets.add(file);
+        const chunk = bundle[file];
+        for (const dependency of chunk?.imports || []) include(dependency);
+        for (const css of chunk?.viteMetadata?.importedCss || []) assets.add(css);
+      }
+      for (const chunk of Object.values(bundle)) {
+        if (chunk.type === "chunk" && (chunk.isEntry || routes.has(chunk.name))) include(chunk.fileName);
+      }
+      const paths = [...assets].sort().map(file => "/" + file);
+      const worker = readFileSync(new URL("./public/sw.js", import.meta.url), "utf8");
+      this.emitFile({ type: "asset", fileName: "sw.js",
+        source: worker.replace("const STUDY_FILES = [];", "const STUDY_FILES = " + JSON.stringify(paths) + ";") });
+    }
+  }],
   // 在开发服务器启动时预构建，避免第一次滚到图表时 Vite 重新加载页面。
   optimizeDeps: {
     include: ["echarts/core", "echarts/charts", "echarts/components", "echarts/renderers"]

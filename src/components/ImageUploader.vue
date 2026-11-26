@@ -1,15 +1,17 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { ChevronLeft, ChevronRight, ImagePlus, Maximize2, Trash2, X } from "@lucide/vue";
+import { imageRole, imageRoles } from "../utils/imageRoles";
 import { useDialogA11y } from "../composables/useDialogA11y";
 
 const props = defineProps({
   images: { type: Array, default: () => [] },
+  picked: { type: Array, default: () => [] },
+  roles: { type: Object, default: () => ({}) },
   resetKey: { type: [String, Number], default: 0 }
 });
 
-const emit = defineEmits(["files", "remove"]);
-const pending = ref([]);
+const emit = defineEmits(["files", "remove", "role"]);
 const activeIndex = ref(-1);
 const warning = ref("");
 const isDragging = ref(false);
@@ -35,14 +37,14 @@ const previews = computed(() => [
     uploadError: image.uploadError || "",
     persisted: true
   })),
-  ...pending.value
+  ...props.picked.map(({ id, file }) => ({ id, name: file.name, size: file.size, url: imageUrl({ id, blob: file }) }))
 ]);
 const activeImage = computed(() => previews.value[activeIndex.value] || null);
 const totalSize = computed(() => previews.value.reduce((sum, image) => sum + Number(image.size || 0), 0));
 const summary = computed(() => `${previews.value.length} 张 / ${formatBytes(totalSize.value)}`);
 
-watch(() => props.images, (images) => {
-  const blobs = new Map(images.map((image) => [image.id, image.blob]));
+watch(() => [props.images, props.picked], ([images, picked]) => {
+  const blobs = new Map([...images.map(image => [image.id, image.blob]), ...picked.map(item => [item.id, item.file])]);
   for (const [id, entry] of persistedUrls) {
     if (blobs.get(id) === entry.blob) continue;
     URL.revokeObjectURL(entry.url);
@@ -52,14 +54,11 @@ watch(() => props.images, (images) => {
 
 onBeforeUnmount(() => {
   for (const { url } of persistedUrls.values()) URL.revokeObjectURL(url);
-  for (const { url } of pending.value) URL.revokeObjectURL(url);
 });
 
 watch(
   () => props.resetKey,
   () => {
-    pending.value.forEach((item) => URL.revokeObjectURL(item.url));
-    pending.value = [];
     activeIndex.value = -1;
     warning.value = "";
   }
@@ -92,8 +91,7 @@ function addPickedFiles(picked) {
   const ignored = picked.length - files.length;
   warning.value = ignored ? `${ignored} 个非图片文件已忽略。` : "";
   if (!files.length) return;
-  pending.value.push(...files.map((file) => ({ id: crypto.randomUUID(), name: file.name, url: URL.createObjectURL(file), size: file.size, file })));
-  emitPendingFiles();
+  emit("files", [...props.picked, ...files.map(file => ({ id: crypto.randomUUID(), file }))]);
 }
 
 function openPreview(index) {
@@ -106,16 +104,8 @@ function removePreview(image, index) {
     return;
   }
 
-  const persistedCount = props.images.length;
-  const pendingIndex = index - persistedCount;
-  const [removed] = pending.value.splice(pendingIndex, 1);
-  if (removed?.url) URL.revokeObjectURL(removed.url);
-  if (activeIndex.value >= previews.value.length) activeIndex.value = previews.value.length - 1;
-  emitPendingFiles();
-}
-
-function emitPendingFiles() {
-  emit("files", pending.value.map((item) => item.file));
+  emit("files", props.picked.filter(item => item.id !== image.id));
+  if (activeIndex.value >= previews.value.length - 1) activeIndex.value = -1;
 }
 
 function closePreview() {
@@ -188,6 +178,10 @@ function imageStatus(image) {
             <Trash2 :size="15" />
           </button>
         </figcaption>
+        <select class="image-role" :aria-label="image.name + '的图片用途'" :value="imageRole(roles, image.id)"
+          @change="emit('role', image.id, $event.target.value)">
+          <option v-for="(label, role) in imageRoles" :key="role" :value="role">{{ label }}</option>
+        </select>
       </figure>
     </div>
 
@@ -209,3 +203,7 @@ function imageStatus(image) {
     </div>
   </div>
 </template>
+
+<style scoped>
+.image-role { width: 100%; min-width: 0; margin-top: 4px; }
+</style>

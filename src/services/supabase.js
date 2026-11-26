@@ -1,3 +1,4 @@
+import { fromMistakeRow, listCloudMistakes, writeCloudMistake } from "./mistakeCloud.js";
 import { createClient } from "@supabase/supabase-js";
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || "";
@@ -70,11 +71,11 @@ export async function loadCloudData() {
   const [subjects, records, mistakes, images] = await Promise.all([
     supabase.from("subjects").select("*").order("created_at", { ascending: true }),
     supabase.from("records").select("*").order("date", { ascending: false }),
-    supabase.from("mistakes").select("*").order("updated_at", { ascending: false }),
+    listCloudMistakes(supabase, session.user.id),
     supabase.from("mistake_images").select("*").order("created_at", { ascending: true })
   ]);
 
-  [subjects, records, mistakes, images].forEach((result) => {
+  [subjects, records, images].forEach((result) => {
     if (result.error) throw result.error;
   });
 
@@ -82,7 +83,8 @@ export async function loadCloudData() {
     user: session.user,
     subjects: subjects.data.map(fromSubjectRow),
     records: records.data.map(fromRecordRow),
-    mistakes: mistakes.data.map(fromMistakeRow),
+    mistakes: mistakes.map(fromMistakeRow),
+    mistakeWatermark: mistakes.at(-1)?.updated_at || "",
     images: images.data.map(fromImageRow)
   };
 }
@@ -138,10 +140,12 @@ export async function deleteSubjectCloud(id) {
   if (error) throw error;
 }
 
-export async function upsertMistake(mistake) {
-  if (!supabase) return;
-  const { error } = await supabase.from("mistakes").upsert(toMistakeRow(mistake));
-  if (error) throw error;
+export async function upsertMistake(mistake, userId) {
+  if (supabase) return writeCloudMistake(supabase, mistake, userId);
+}
+export async function loadChangedMistakes(userId, since) {
+  const rows = await listCloudMistakes(supabase, userId, since);
+  return { items: rows.map(fromMistakeRow), watermark: rows.at(-1)?.updated_at || since };
 }
 
 export async function deleteMistakeCloud(id) {
@@ -395,44 +399,11 @@ function stripPaperVariantMeta(note) {
   return String(note || "").replace(/\n?\n?<!-- exam-tracker-paper-variant:(true|mock) -->/g, "").trim();
 }
 
-function fromMistakeRow(row) {
-  return {
-    id: row.id,
-    subjectId: row.subject_id,
-    title: row.title,
-    knowledgePoint: row.knowledge_point || "",
-    reason: row.reason || "concept",
-    status: row.status || "待复盘",
-    sourceRecordId: row.source_record_id || "",
-    questionText: row.question_text || "",
-    analysis: row.analysis || "",
-    nextReviewAt: row.next_review_at || "",
-    createdAt: row.created_at,
-    updatedAt: row.updated_at
-  };
-}
-
-function toMistakeRow(mistake) {
-  return {
-    id: mistake.id,
-    subject_id: mistake.subjectId,
-    title: mistake.title,
-    knowledge_point: mistake.knowledgePoint || "",
-    reason: mistake.reason || "concept",
-    status: mistake.status || "待复盘",
-    source_record_id: mistake.sourceRecordId || null,
-    question_text: mistake.questionText || "",
-    analysis: mistake.analysis || "",
-    next_review_at: mistake.nextReviewAt || null,
-    created_at: mistake.createdAt,
-    updated_at: mistake.updatedAt
-  };
-}
-
 function fromImageRow(row) {
   return {
     id: row.id,
     ownerType: "mistake",
+    syncAccount: row.user_id,
     ownerId: row.mistake_id,
     name: row.file_name,
     type: row.mime_type,

@@ -20,6 +20,8 @@ db.version(3).stores({}).upgrade((transaction) =>
   })
 );
 
+db.version(4).stores({ drafts: "id, account", draftFiles: "[draftId+id], draftId" });
+
 export const defaultSubjects = [
   { id: "math1", name: "数一", fullScore: 150, color: "#177ddc", sortOrder: 0, hidden: false },
   { id: "cs408", name: "408", fullScore: 150, color: "#7a5af8", sortOrder: 1, hidden: false },
@@ -163,9 +165,23 @@ export async function readLocalData() {
   });
 }
 
-export async function replaceAllData(payload) {
+export function reviewScope(data, account) {
+  if (!account) return data;
+  const foreignIds = new Set(data.mistakes.filter(row => row.syncAccount && row.syncAccount !== account).map(row => row.id));
+  return { ...data, mistakes: data.mistakes.filter(row => !foreignIds.has(row.id)),
+    images: data.images.filter(row => !foreignIds.has(row.ownerId) && (!row.syncAccount || row.syncAccount === account)) };
+}
+
+export async function replaceAllData(payload, account) {
   await db.transaction("rw", db.subjects, db.records, db.mistakes, db.images, async () => {
-    await Promise.all([db.subjects.clear(), db.records.clear(), db.mistakes.clear(), db.images.clear()]);
+    await Promise.all([db.subjects.clear(), db.records.clear()]);
+    if (account) {
+      const own = reviewScope({ mistakes: await db.mistakes.toArray(), images: await db.images.toArray() }, account);
+      await db.mistakes.bulkDelete(own.mistakes.map(row => row.id));
+      await db.images.bulkDelete(own.images.map(row => row.id));
+    } else {
+      await Promise.all([db.mistakes.clear(), db.images.clear()]);
+    }
     await db.subjects.bulkPut(normalizeSubjects(toPlainEntries(payload.subjects || defaultSubjects)));
     await db.records.bulkPut(toPlainEntries(payload.records || []));
     await db.mistakes.bulkPut(toPlainEntries(payload.mistakes || []));
@@ -201,14 +217,14 @@ export async function addImageEntries(entries) {
   return entries;
 }
 
-export async function exportPortableData() {
-  const data = await readLocalData();
+export async function exportPortableData(account) {
+  const data = reviewScope(await readLocalData(), account);
   const images = await Promise.all(
-    data.images.map(async ({ restoredFromBackup, pendingUpload, uploadError, ...image }) => ({
+    data.images.map(async ({ restoredFromBackup, pendingUpload, uploadError, syncAccount, ...image }) => ({
       ...image, blob: image.blob ? await blobToDataUrl(image.blob) : null
     }))
   );
-  const withoutLocalState = (rows) => rows.map(({ restoredFromBackup, pendingSync, ...row }) => row);
+  const withoutLocalState = (rows) => rows.map(({ restoredFromBackup, pendingSync, syncAccount, ...row }) => row);
   return {
     subjects: withoutLocalState(data.subjects),
     records: withoutLocalState(data.records),
@@ -260,9 +276,9 @@ export async function importPortableData(backup, options = {}) {
 }
 
 export async function clearLocalArchive() {
-  const pending = await db.transaction("rw", db.records, db.mistakes, db.images, db.deletedRecords, async () => {
+  const pending = await db.transaction("rw", db.records, db.mistakes, db.images, db.deletedRecords, db.drafts, db.draftFiles, async () => {
     const trash = await db.deletedRecords.toArray();
-    await Promise.all([db.records.clear(), db.mistakes.clear(), db.images.clear()]);
+    await Promise.all([db.records.clear(), db.mistakes.clear(), db.images.clear(), db.drafts.clear(), db.draftFiles.clear()]);
     return dropTrashSnapshots(trash, new Set());
   });
   markDemoSeeded();

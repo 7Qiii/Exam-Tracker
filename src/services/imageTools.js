@@ -20,8 +20,10 @@ export async function compressImage(file, options = {}) {
   URL.revokeObjectURL(source.url);
 
   const safeName = (file.name.replace(/\.[^.]+$/, "") || "mistake-image").replace(/[^\w\u4e00-\u9fa5-]+/g, "-");
+  const type = result.blob.type || "image/webp";
+  const extension = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" }[type] || "webp";
   return {
-    file: new File([result.blob], `${safeName}.webp`, { type: result.blob.type || "image/webp" }),
+    file: new File([result.blob], `${safeName}.${extension}`, { type }),
     width: result.width,
     height: result.height
   };

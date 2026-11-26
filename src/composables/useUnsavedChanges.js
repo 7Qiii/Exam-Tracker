@@ -30,6 +30,7 @@ import { useConfirm } from "./useConfirm";
  * 用一个布尔值的话先关掉的那个会把标记清成 false，另一个就漏保护了。
  */
 const dirtyTokens = ref(new Set());
+const discardActions = new Map();
 
 export const hasUnsavedChanges = computed(() => dirtyTokens.value.size > 0);
 
@@ -44,8 +45,9 @@ function setDirty(token, value) {
  * 表单侧调用：把 isDirty 这个 ref / computed 登记为「未保存内容」。
  * 必须在 setup 里调用（用了 onBeforeUnmount）。
  */
-export function useUnsavedForm(isDirty) {
+export function useUnsavedForm(isDirty, onDiscard) {
   const token = Symbol("unsaved-form");
+  if (onDiscard) discardActions.set(token, onDiscard);
   // flush: "sync" 不能省。保存成功后表单会立刻 resetDirty() 再 emit("saved")，
   // 父组件同步地把表单关掉、顺手问一句 confirmDiscardChanges()。默认的 pre
   // 刷新是异步的，那一刻 dirtyTokens 里还留着这个 token —— 结果就是「刚存完
@@ -53,11 +55,11 @@ export function useUnsavedForm(isDirty) {
   watch(isDirty, (value) => setDirty(token, value), { immediate: true, flush: "sync" });
   // 表单被销毁（关闭、保存成功、换页）时要注销，否则标记会一直挂着，
   // 之后每次换页都弹一个没有意义的确认框。
-  onBeforeUnmount(() => setDirty(token, false));
+  onBeforeUnmount(() => { setDirty(token, false); discardActions.delete(token); });
 }
 
 function normalizeFieldValue(value) {
-  return String(value ?? "").trim();
+  return value && typeof value === "object" ? JSON.stringify(value) : String(value ?? "").trim();
 }
 
 /**
@@ -87,7 +89,7 @@ function normalizeFieldValue(value) {
  * @param {string[]} fields  用户会真正输入的字段名
  * @param {{ extraDirty?: () => boolean }} [options] 额外的判脏条件（比如「已经选了图片」）
  */
-export function useUnsavedFields(form, fields, { extraDirty } = {}) {
+export function useUnsavedFields(form, fields, { extraDirty, onDiscard } = {}) {
   /** 自动填充刚结束时各字段的样子；null = 还没填过 */
   const prefill = ref(null);
 
@@ -95,7 +97,7 @@ export function useUnsavedFields(form, fields, { extraDirty } = {}) {
     if (extraDirty?.()) return true;
     const base = prefill.value;
     if (!base) return false;
-    return fields.some((field) => normalizeFieldValue(form[field]) !== normalizeFieldValue(base[field]));
+    return fields.some((field) => normalizeFieldValue(form[field]) !== base[field]);
   });
 
   /**
@@ -103,10 +105,10 @@ export function useUnsavedFields(form, fields, { extraDirty } = {}) {
    * 两处会调：保存成功之后、以及自动填充灌完一轮之后。
    */
   function resetDirty() {
-    prefill.value = Object.fromEntries(fields.map((field) => [field, form[field]]));
+    prefill.value = Object.fromEntries(fields.map((field) => [field, normalizeFieldValue(form[field])]));
   }
 
-  useUnsavedForm(isDirty);
+  useUnsavedForm(isDirty, onDiscard);
 
   return { isDirty, resetDirty };
 }
@@ -119,7 +121,8 @@ export function useUnsavedFields(form, fields, { extraDirty } = {}) {
 export async function confirmDiscardChanges() {
   if (!hasUnsavedChanges.value) return true;
   const { confirm } = useConfirm();
-  return confirm({
+  const actions = [...dirtyTokens.value].map(token => discardActions.get(token)).filter(Boolean);
+  const discard = await confirm({
     title: "放弃未保存的内容？",
     message: "表单里还有没保存的内容，离开后就会丢失。",
     confirmText: "放弃",
@@ -130,4 +133,6 @@ export async function confirmDiscardChanges() {
     // 实测到两种坏结果 —— 点了「放弃」却没换页；按返回取消后地址栏和画面不一致。
     noHistory: true
   });
+  if (discard) await Promise.all(actions.map(action => action()));
+  return discard;
 }

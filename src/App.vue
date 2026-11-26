@@ -1,4 +1,5 @@
 <script setup>
+import DraftShelf from "./components/DraftShelf.vue";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { RouterLink, RouterView, START_LOCATION, useRoute, useRouter } from "vue-router";
 import {
@@ -651,8 +652,9 @@ onBeforeUnmount(() => {
           <span>正在加载本地学习档案...</span>
         </div>
         <RouterView v-else v-slot="{ Component, route: currentRoute }">
+          <DraftShelf />
           <RouteErrorBoundary :path="currentRoute.path">
-            <component :is="Component" />
+            <component :is="Component" :key="store.user?.id || 'local'" />
           </RouteErrorBoundary>
         </RouterView>
       </main>

@@ -151,6 +151,12 @@ export function appendNoteMeta(note, key, payload) {
   return `${note || ""}\n\n<!-- exam-tracker-${key}:${encodeURIComponent(JSON.stringify(payload))} -->`;
 }
 
+export function replaceNoteMeta(note, key, payload) {
+  const block = new RegExp("\\n*<!-- exam-tracker-" + key + ":[\\s\\S]*?-->", "g");
+  const text = String(note || "").replace(block, "");
+  return payload ? appendNoteMeta(text, key, payload) : text;
+}
+
 /** 读回某个结构化块，没有或解析失败返回 null */
 export function readNoteMeta(note, key) {
   const match = new RegExp(`<!-- exam-tracker-${key}:([\\s\\S]*?)-->`).exec(String(note ?? ""));

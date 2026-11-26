@@ -39,14 +39,22 @@ export function recordedReviews(mistake) {
 
 export function mergeReviewHistory(...histories) {
   const entries = new Map();
+  const identified = new Set();
   for (const history of histories) {
     for (const entry of history || []) {
       if (!validReviewEntry(entry)) continue;
       const at = entry.at.length === 10 ? entry.at : new Date(entry.at).toISOString();
-      entries.set(at + "|" + entry.status, { at, status: entry.status });
+      const legacy = at + "|" + entry.status;
+      if (typeof entry.id === "string" && entry.id.length > 0 && entry.id.length <= 100) {
+        identified.add(legacy);
+        entries.delete(legacy);
+        entries.set("id:" + entry.id, { at, status: entry.status, id: entry.id });
+      } else if (!identified.has(legacy)) {
+        entries.set(legacy, { at, status: entry.status });
+      }
     }
   }
-  return [...entries.values()].sort((a, b) => b.at.localeCompare(a.at) || a.status.localeCompare(b.status))
+  return [...entries.values()].sort((a, b) => b.at.localeCompare(a.at) || a.status.localeCompare(b.status) || (a.id || "").localeCompare(b.id || ""))
     .slice(0, REVIEW_HISTORY_LIMIT);
 }
 

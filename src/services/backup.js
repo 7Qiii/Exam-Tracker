@@ -1,3 +1,4 @@
+import { cleanImageRoles } from "../utils/imageRoles.js";
 import { normalizeReadingParts } from "../utils/recordDisplay.js";
 import { mergeReviewHistory, REVIEW_HISTORY_LIMIT, validReviewEntry } from "../utils/mistakeReview.js";
 
@@ -100,6 +101,7 @@ function normalizeRecord(row) {
     }
     record.compositeSources = row.compositeSources.map((source) => {
       const result = { id: source.id, ...textFields(source, ["subjectId", "paperName", "recordType", "paperVariant", "date"]) };
+      if (source.fixedScore === true) result.fixedScore = true;
       for (const key of ["score", "fullScore", "originalScore", "originalFullScore", "durationMinutes", "originalDurationMinutes"]) {
         if (source[key] != null) result[key] = source[key] === "" ? "" : numberField(source[key], "合成来源数值");
       }
@@ -120,6 +122,7 @@ function normalizeMistake(row) {
     id: row.id,
     subjectId: row.subjectId,
     title: row.title,
+    ...(row.imageRoles && { imageRoles: cleanImageRoles(row.imageRoles) }),
     ...(row.reviewHistory ? { reviewHistory: mergeReviewHistory(row.reviewHistory) } : {}),
     ...textFields(row, ["knowledgePoint", "reason", "difficulty", "status", "sourceRecordId",
       "questionText", "analysis", "nextReviewAt", "reviewedAt", "createdAt", "updatedAt"])

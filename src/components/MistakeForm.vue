@@ -4,6 +4,8 @@ import { BookOpenCheck, Save, Sparkles } from "@lucide/vue";
 import MistakeHistoryField from "./MistakeHistoryField.vue";
 import { recordTitle } from "../utils/recordDisplay";
 import ImageUploader from "./ImageUploader.vue";
+import { useFormDraft } from "../composables/useFormDraft";
+import { cleanImageRoles } from "../utils/imageRoles";
 import { useUnsavedFields } from "../composables/useUnsavedChanges";
 import { useTrackerStore } from "../stores/tracker";
 import { analyzeMistakeImage, analyzeMistakeImageUrl } from "../services/aiReview";
@@ -12,6 +14,7 @@ import { reviewDateKey } from "../utils/mistakeReview";
 
 const props = defineProps({
   mistake: { type: Object, default: null },
+  initialDraft: { type: Object, default: null },
   /**
    * 「基于某条成绩新增错题」时传进来的成绩 id，用来预填标题和科目。
    *
@@ -37,7 +40,7 @@ const hiddenHistory = ref(readHiddenHistory());
 
 function blankDraft() {
   return { subjectId: "", title: "", knowledgePoint: "", reason: "concept", status: "待复盘",
-    difficulty: "中等", sourceRecordId: "", questionText: "", analysis: "", nextReviewAt: "" };
+    difficulty: "中等", imageRoles: {}, sourceRecordId: "", questionText: "", analysis: "", nextReviewAt: "" };
 }
 const form = reactive(blankDraft());
 
@@ -49,18 +52,24 @@ const form = reactive(blankDraft());
  * form.title / questionText / analysis），一个 input 事件都没有 ——
  * 所以判脏只能比字段值，不能看事件。
  *
- * 只列用户真正会输入 / 会由 AI 填进来的字段。科目、理由、状态、难度、
- * 关联成绩都是自动填的（见下面那个 watcher），算进去会让表单一打开就是脏的。
+ * 默认值填完后记录基线，之后手动修改的字段与图片分类都进入草稿。
  * 图片单独算一路：它是「已选但未保存」的文件，不在 form 里。
  * ------------------------------------------------------------------ */
 const { isDirty, resetDirty } = useUnsavedFields(
   form,
-  ["title", "knowledgePoint", "questionText", "analysis", "nextReviewAt"],
-  { extraDirty: () => files.value.length > 0 }
+  Object.keys(form),
+  { extraDirty: () => files.value.length > 0, onDiscard: () => drafts.clear() }
 );
 
 const relatedImages = computed(() => (props.mistake ? store.images.filter((image) => image.ownerType === "mistake" && image.ownerId === props.mistake.id) : []));
 const aiAvailable = computed(() => Boolean(files.value.length || relatedImages.value.some((image) => image.url || image.blob)));
+function setFiles(next) {
+  const kept = new Set(next.map(item => item.id));
+  const removed = new Set(files.value.filter(item => !kept.has(item.id)).map(item => item.id));
+  if (removed.size) form.imageRoles = Object.fromEntries(Object.entries(form.imageRoles).filter(([id]) => !removed.has(id)));
+  files.value = next;
+}
+function setImageRole(id, role) { form.imageRoles = cleanImageRoles({ ...form.imageRoles, [id]: role }); }
 const sourceRecord = computed(() => store.recordMap.get(props.mistake?.sourceRecordId || props.sourceRecordId));
 const titleHistory = computed(() => store.mistakes.map(item => item.title));
 const knowledgeHistory = computed(() => store.mistakes.map(item => item.knowledgePoint));
@@ -118,7 +127,7 @@ async function analyzeWithAi() {
 }
 
 function getAiImageSource() {
-  if (files.value[0]) return { type: "file", value: files.value[0] };
+  if (files.value[0]) return { type: "file", value: files.value[0].file };
   const existing = relatedImages.value.find((image) => image.url || image.blob);
   if (!existing) return null;
   if (existing.url) return { type: "url", value: existing.url };
@@ -155,8 +164,9 @@ function resetExtras() {
 }
 
 function fillSource(record) {
+  const clean = !isDirty.value;
   form.subjectId = record.subjectId;
-  if (!isDirty.value && !form.title) {
+  if (clean && !form.title) {
     form.title = recordTitle(record) + " 错题";
     resetDirty();
   }
@@ -178,7 +188,11 @@ watch(() => sourceRecord.value?.id, (id) => {
   if (id && !props.mistake) fillSource(sourceRecord.value);
 });
 watch(() => store.visibleSubjects[0]?.id, (id) => {
-  if (!form.subjectId && id) form.subjectId = id;
+  if (!form.subjectId && id) {
+    const clean = !isDirty.value;
+    form.subjectId = id;
+    if (clean) resetDirty();
+  }
 });
 
 async function submit(event) {
@@ -197,9 +211,11 @@ async function submit(event) {
   const version = draftVersion;
   isSaving.value = true;
   try {
-    const payload = { ...form, title: form.title.trim(), knowledgePoint: form.knowledgePoint.trim(), analysis: form.analysis.trim() };
-    if (props.mistake) await store.updateMistake(props.mistake.id, payload, files.value);
-    else await store.addMistake(payload, files.value);
+    const payload = { ...form, imageRoles: cleanImageRoles(form.imageRoles), title: form.title.trim(), knowledgePoint: form.knowledgePoint.trim(), analysis: form.analysis.trim() };
+    const draft = await drafts.beginCommit();
+    if (props.mistake) await store.updateMistake(props.mistake.id, payload, files.value, draft);
+    else await store.addMistake(payload, files.value, draft);
+    drafts.committed();
     if (draftVersion !== version) return;
     if (again) Object.assign(form, blankDraft(), { subjectId: payload.subjectId, sourceRecordId: payload.sourceRecordId });
     resetExtras();
@@ -212,8 +228,16 @@ async function submit(event) {
     if (draftVersion === version) formError.value = error.message || "错题保存失败，请重试。";
   } finally {
     isSaving.value = false;
+    await drafts.restart();
   }
 }
+
+const drafts = useFormDraft({
+  context: () => ({ kind: "mistake", account: store.user?.id || "local", editId: props.mistake?.id || "", sourceId: props.sourceRecordId || props.mistake?.sourceRecordId || "" }),
+  form, files, dirty: isDirty, initial: props.initialDraft,
+  restore: draft => { Object.assign(form, draft.values); files.value = draft.files; }
+});
+const draftMessage = drafts.message;
 </script>
 
 <template>
@@ -269,8 +293,9 @@ async function submit(event) {
 
     <ImageUploader
       :images="relatedImages"
-      :reset-key="uploaderResetKey"
-      @files="files = $event"
+      :picked="files" :roles="form.imageRoles" :reset-key="uploaderResetKey"
+      @role="setImageRole"
+      @files="setFiles"
       @remove="store.removeImage"
     />
 
@@ -282,6 +307,7 @@ async function submit(event) {
       <span v-if="aiMessage" class="ai-status">{{ aiMessage }}</span>
     </div>
 
+    <small v-if="draftMessage" role="status">{{ draftMessage }}</small>
     <div class="mistake-save-actions">
       <button class="primary-button" type="submit" value="finish" :disabled="isSaving || isAnalyzing">
         <Save :size="17" />

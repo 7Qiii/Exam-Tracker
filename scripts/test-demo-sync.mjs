@@ -100,12 +100,26 @@ globalThis.fetch = async (input, init = {}) => {
     cloudTables.records = [...byId.values()];
     return jsonResponse([]);
   }
-  if (method === "POST" && table === "mistakes") {
+  if (table === "mistakes") {
+    const params = new URLSearchParams(search);
+    const match = row => ["user_id", "id", "updated_at"].every(key => {
+      const filter = params.get(key);
+      if (!filter) return true;
+      return filter.startsWith("gte.") ? Date.parse(row[key]) >= Date.parse(filter.slice(4)) : row[key] === filter.slice(3);
+    });
+    if (method === "GET") return jsonResponse(cloudTables.mistakes.filter(match).sort((a, b) => a.updated_at.localeCompare(b.updated_at)));
     const hold = holdMistakeWrite;
     holdMistakeWrite = null;
     if (hold) await hold();
-    cloudTables.mistakes = [...cloudTables.mistakes.filter((item) => item.id !== body.id), body];
-    return jsonResponse([]);
+    if (method === "POST") {
+      if (cloudTables.mistakes.some(row => row.id === body.id)) return jsonResponse({ code: "23505" }, 409);
+      cloudTables.mistakes.push(body);
+    } else if (method === "PATCH") {
+      const index = cloudTables.mistakes.findIndex(match);
+      if (index < 0) return jsonResponse([]);
+      cloudTables.mistakes[index] = body;
+    }
+    return jsonResponse([body]);
   }
   if (method === "GET" && table === "records" && holdRecordRead) {
     const snapshot = cloudTables.records;
@@ -203,6 +217,7 @@ function recordRow(record, id = crypto.randomUUID(), overrides = {}) {
 function mistakeRow(mistake, id = crypto.randomUUID(), overrides = {}) {
   return {
     id,
+    user_id: "user-1",
     subject_id: mistake.subjectId,
     title: mistake.title,
     knowledge_point: mistake.knowledgePoint,
@@ -249,6 +264,7 @@ const realRow = {
 
 const realMistakeRow = {
   id: "real-mistake-1",
+  user_id: "user-1",
   subject_id: "math1",
   title: "级数收敛半径",
   knowledge_point: "高等数学",
@@ -504,6 +520,52 @@ const refreshed = dbStub.read("mistakes").find((row) => row.id === exercise.id);
 check("校准能读入另一个设备的掌握状态", refreshed.status, "已整理");
 checkDeep("云端校准保留本机复习历史", refreshed.reviewHistory, expected.reviewHistory);
 check("校准保留本机难度", refreshed.difficulty, "困难");
+
+section("两台设备离线重做同一道题后联网");
+const { createClient } = await import("@supabase/supabase-js");
+const { fromMistakeRow, listCloudMistakes, writeCloudMistake } = await import("../src/services/mistakeCloud.js");
+const client = () => createClient("https://testref.supabase.co", "local-test-key", {
+  auth: { storageKey: crypto.randomUUID(), persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }
+});
+const a = client(), b = client();
+const owner = "user-1";
+const at = "2026-11-26T09:15:00.000Z";
+const practice = { id: "offline-practice", title: "页表", subjectId: "cs408", analysis: "两级索引", status: "不熟", createdAt: at, updatedAt: at };
+const first = { ...practice, reviewHistory: [{ id: "review-a", at, status: "不会" }], imageRoles: { work: "work" } };
+const second = { ...practice, reviewHistory: [{ id: "review-b", at, status: "不会" }], imageRoles: { answer: "solution" } };
+const creation = holdRequest();
+holdMistakeWrite = creation.hold;
+const initialA = writeCloudMistake(a, first, owner);
+await creation.started;
+await writeCloudMistake(b, second, owner);
+creation.release();
+const merged = await initialA;
+checkDeep("同时创建并保留同一毫秒内的两次重做", merged.reviewHistory.map(entry => entry.id), ["review-a", "review-b"]);
+check("不同设备添加的两类图片都遮住", merged.imageRoles.work === "work" && merged.imageRoles.answer === "solution", true);
+
+const conflict = holdRequest();
+holdMistakeWrite = conflict.hold;
+const older = { ...merged, updatedAt: "2026-11-26T10:00:00.000Z", imageRoles: { ...merged.imageRoles, work: "question" },
+  reviewHistory: [...merged.reviewHistory, { id: "third", at: "2026-11-26T10:00:00.000Z", status: "不熟" }] };
+const newer = { ...merged, title: "二级页表", updatedAt: "2026-11-26T11:00:00.000Z",
+  reviewHistory: [...merged.reviewHistory, { id: "fourth", at: "2026-11-26T11:00:00.000Z", status: "已掌握" }] };
+const racing = writeCloudMistake(a, older, owner);
+await conflict.started;
+await writeCloudMistake(b, newer, owner);
+conflict.release();
+await racing;
+const retried = await writeCloudMistake(a, older, owner);
+checkDeep("旧写入冲突重试、再次上传不重复", retried.reviewHistory.map(entry => entry.id), ["fourth", "third", "review-a", "review-b"]);
+check("最新题目文字与解析保留", retried.title === newer.title && retried.analysis === practice.analysis, true);
+const ownRows = await listCloudMistakes(b, owner);
+checkDeep("另一台设备拉取的历史一致", fromMistakeRow(ownRows.find(row => row.id === practice.id)).reviewHistory, retried.reviewHistory);
+check("不同账号无法拉取这次复习", (await listCloudMistakes(b, "other-account")).length, 0);
+let rejected = false;
+try { await writeCloudMistake(b, retried, "other-account"); } catch { rejected = true; }
+check("账号切换拒绝上传旧账号改动", rejected, true);
+const many = Array.from({ length: 60 }, (_, i) => ({ at: new Date(Date.parse(at) + i * 1000).toISOString(), status: "不熟" }));
+const bounded = await writeCloudMistake(a, { ...retried, reviewHistory: many }, owner);
+check("云端只保留最近 50 次", bounded.reviewHistory.length, 50);
 
 const cleared = env.cleanup();
 console.log(`\n${failed === 0 ? "全部通过" : "有失败"}：${passed} 通过 / ${failed} 失败（清理了 ${cleared} 个定时器）`);
