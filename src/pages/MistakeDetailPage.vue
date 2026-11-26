@@ -43,7 +43,7 @@ const images = computed(() =>
 // 只固定顺序。翻题仍读取最新内容，并跳过本轮中途被删除的题。
 const queueIds = ref([]);
 watch([() => JSON.stringify(readMistakeFilters(route.query)), () => store.isReady], () => {
-  queueIds.value = filterAndSortMistakes(store.mistakes, readMistakeFilters(route.query), store.subjectName, today.value)
+  queueIds.value = filterAndSortMistakes(store.mistakes, readMistakeFilters(route.query), today.value)
     .map((item) => item.id);
 }, { immediate: true });
 const reviewQueue = computed(() => {

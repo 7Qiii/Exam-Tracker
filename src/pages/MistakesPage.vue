@@ -130,7 +130,7 @@ const statusCounts = computed(() => {
   return counts;
 });
 
-const filteredMistakes = computed(() => filterAndSortMistakes(store.mistakes, filters.value, store.subjectName, today.value));
+const filteredMistakes = computed(() => filterAndSortMistakes(store.mistakes, filters.value, today.value));
 const pageCount = computed(() => Math.max(1, Math.ceil(filteredMistakes.value.length / pageSize)));
 const page = computed(() => Math.min(readMistakePage(route.query), pageCount.value));
 const pagedMistakes = computed(() => filteredMistakes.value.slice((page.value - 1) * pageSize, page.value * pageSize));
@@ -278,8 +278,8 @@ function formatDate(value) {
     <!-- 筛选栏：改完立即生效 -->
     <DsFilterBar :min-field-width="140">
       <label class="ds-field">
-        <span class="ds-field-label">搜索</span>
-        <input v-model.trim="keywordDraft" type="search" placeholder="题目、知识点或解析" @keydown.enter="applySearch" />
+        <span class="ds-field-label">搜索错题</span>
+        <input v-model.trim="keywordDraft" type="search" placeholder="按错题标题搜索" @keydown.enter="applySearch" />
       </label>
       <label class="ds-field">
         <span class="ds-field-label">科目</span>

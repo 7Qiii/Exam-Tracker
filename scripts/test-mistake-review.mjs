@@ -23,7 +23,7 @@ const rows = [
 ];
 const filters = readMistakeFilters({ review: "due", subject: "cs408", page: "3" });
 assert.deepEqual(toMistakeQuery(filters, 3), { subject: "cs408", review: "due", page: "3" });
-assert.deepEqual(filterAndSortMistakes(rows, filters, () => "", today).map((item) => item.id), ["overdue", "today"]);
+assert.deepEqual(filterAndSortMistakes(rows, filters, today).map((item) => item.id), ["overdue", "today"]);
 assert.equal(readMistakeFilters({ review: "other" }).due, false);
 assert.equal(nextReviewDate("1", "", today), "2026-03-09");
 assert.equal(nextReviewDate("3", "", "2026-12-30"), "2027-01-02");

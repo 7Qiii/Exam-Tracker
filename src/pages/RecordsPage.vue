@@ -104,26 +104,7 @@ const filteredRecords = computed(() => {
     .filter((record) => {
       if (filters.subjectId && record.subjectId !== filters.subjectId) return false;
       if (!matchesPaperVariantFilter(record)) return false;
-      if (!keyword) return true;
-      const subject = store.subjectName(record.subjectId);
-      const haystack = normalizeSearch([
-        record.paperName,
-        recordTypeLabel(record),
-        recordVariantLabel(record),
-        record.exerciseBookName,
-        record.exercisePage,
-        record.exerciseQuestion,
-        record.note,
-        subject,
-        record.score,
-        record.fullScore,
-        record.durationMinutes,
-        formatDuration(record.durationMinutes),
-        record.date,
-        `${record.score}/${record.fullScore}`,
-        `${record.score} / ${record.fullScore}`
-      ].join(" "));
-      return haystack.includes(keyword);
+      return !keyword || normalizeSearch(recordTitle(record)).includes(keyword);
     })
     .sort(compareRecords);
 });
@@ -810,11 +791,12 @@ function duplicateGroups(records, keyBuilder) {
 }
 
 function exactRecordKey(record) {
-  return [record.subjectId, record.recordType || "paper", normalizePaperVariant(record), normalizeSearch(recordTitle(record)), record.date, record.score, record.fullScore].join("|");
+  return [nameRecordKey(record), record.date, record.score, record.fullScore].join("|");
 }
 
 function nameRecordKey(record) {
-  return [record.subjectId, record.recordType || "paper", normalizePaperVariant(record), normalizeSearch(recordTitle(record))].join("|");
+  const compactName = normalizeSearch(recordTitle(record)).replace(/\s+/g, "");
+  return [record.subjectId, record.recordType || "paper", normalizePaperVariant(record), compactName].join("|");
 }
 
 function commonYearLabel(records) {
@@ -926,7 +908,7 @@ function scoreBarStyle(record) {
         </div>
       </div>
       <form class="filter-bar with-actions" @submit.prevent="syncFiltersFromDraft">
-        <input v-model="draftFilters.keyword" type="search" placeholder="搜索试卷名称、备注或科目" aria-label="搜索成绩" />
+        <input v-model.trim="draftFilters.keyword" type="search" placeholder="按成绩名称搜索" aria-label="搜索成绩" />
         <select v-model="draftFilters.subjectId" aria-label="选择科目">
           <option value="">全部科目</option>
           <option v-for="subject in store.visibleSubjects" :key="subject.id" :value="subject.id">{{ subject.name }}</option>

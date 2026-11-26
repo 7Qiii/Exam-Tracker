@@ -20,6 +20,7 @@
  *
  * 用法：node scripts/audit-interaction.mjs
  */
+import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
@@ -86,10 +87,10 @@ const SEED = Array.from({ length: 8 }, (_, index) => ({
  * 每个 page 都要单独来一次：Playwright 的 browser.newPage() 会新开一个
  * browser context，IndexedDB 不共享。
  */
-async function openSeeded(page, url) {
+async function openSeeded(page, url, rows = { records: SEED }) {
   await page.goto(url, { waitUntil: "networkidle" });
   await page.waitForTimeout(1200);
-  await seedRows(page, { records: SEED });
+  await seedRows(page, rows);
   await page.reload({ waitUntil: "networkidle" });
   await page.waitForTimeout(1000);
 }
@@ -243,7 +244,22 @@ console.log("\n场景 6：搜索浮层的键盘操作（Tab / ↑↓ / Enter / E
 // 搜索框在 ≤820px 是 display:none（手机规则把它藏了），所以这一场景要单独开一个
 // 宽一点的视口。用同一个 page 改视口也行，但列表/布局的其它断言会被牵连。
 const searchPage = await browser.newPage({ viewport: { width: 1280, height: 900 } });
-await openSeeded(searchPage, `${base}/#/records`);
+await searchPage.addInitScript(() => localStorage.setItem("exam-tracker-demo-seeded", "1"));
+const paperTitle = "408 八套卷 · TLB 01";
+const mistakeTitle = "八套卷错题";
+const exerciseTitle = "李林 880 · P17 · 第 2 题";
+const paper = { ...SEED[0], id: "named-paper", subjectId: "cs408", paperName: paperTitle };
+await openSeeded(searchPage, `${base}/#/records`, {
+  records: [
+    ...SEED, paper,
+    { ...paper, id: "notes-only", paperName: "计组周练", note: "八套卷" },
+    { ...paper, id: "named-exercise", recordType: "exercise", paperName: "八套卷旧名", exerciseBookName: "李林 880", exercisePage: "17", exerciseQuestion: "2" }
+  ],
+  mistakes: [
+    { id: "named-mistake", subjectId: "cs408", title: mistakeTitle },
+    { id: "chapter-only", subjectId: "cs408", title: "页表换算", knowledgePoint: "八套卷", analysis: "408", questionText: "八套卷" }
+  ]
+});
 const SEARCH = 'input[aria-label="搜索成绩和错题"]';
 // 用 fill 而不是 type：fill 会先清空，省得上一段测试留下的关键字被接在后面
 await searchPage.fill(SEARCH, "模拟");
@@ -303,6 +319,40 @@ if (!resultCount) {
     !document.querySelector(".global-search-popover") && document.activeElement.matches(selector), SEARCH);
   check(searchRestored, "Escape 收起搜索浮层并将焦点还给输入框", "Escape 后搜索浮层或焦点状态不正确");
 }
+
+for (const [query, expected] of [
+  ["八套卷", [paperTitle, mistakeTitle]],
+  ["408", [paperTitle]],
+  ["  tlb 01  ", [paperTitle]],
+  ["tlb01", []],
+  ["八套卷旧名", []],
+  ["150", []],
+  ["2026-09", []],
+  ["P17 · 第 2 题", [exerciseTitle]]
+]) {
+  await searchPage.fill(SEARCH, query);
+  const names = await searchPage.locator(".global-search-result strong").allTextContents();
+  assert.deepEqual(names, expected, `顶部搜索「${query}」应只返回显示名称包含关键词的结果`);
+}
+await searchPage.fill(SEARCH, "   ");
+assert.ok(await searchPage.locator(".global-search-popover").isHidden());
+const recordSearch = searchPage.getByRole("searchbox", { name: "搜索成绩", exact: true });
+for (const [query, expected] of [["八套卷", paperTitle], ["P17 · 第 2 题", exerciseTitle]]) {
+  await recordSearch.fill(query);
+  await searchPage.getByText(`关键词：${query}`, { exact: true }).waitFor();
+  assert.deepEqual(await searchPage.locator(".desktop-record-table .subject-record-row a").allTextContents(), [expected]);
+}
+await searchPage.goto(`${base}/#/mistakes`);
+const titleInput = searchPage.getByRole("searchbox", { name: "搜索错题" });
+await titleInput.fill("八套卷");
+await searchPage.waitForURL((url) => url.hash.includes("q="));
+const mistakeNames = searchPage.locator(".review-card-title");
+assert.deepEqual(await mistakeNames.allTextContents(), [mistakeTitle]);
+await searchPage.getByRole("button", { name: "清空筛选" }).click();
+await searchPage.getByLabel("章节 / 知识点").selectOption("八套卷");
+await searchPage.waitForURL((url) => url.hash.includes("chapter="));
+assert.deepEqual(await mistakeNames.allTextContents(), ["页表换算"]);
+ok("顶部、成绩列表和错题库按显示名称匹配，知识点筛选可单独使用");
 await searchPage.close();
 
 /* ------------------------------------------------------------------ *
@@ -479,7 +529,7 @@ await seedRows(reviewPage, { mistakes: Array.from({ length: 18 }, (_, index) => 
   createdAt: new Date(Date.UTC(2026, 8, index + 1)).toISOString()
 })) });
 await reviewPage.reload();
-const reviewSearch = reviewPage.getByPlaceholder("题目、知识点或解析");
+const reviewSearch = reviewPage.getByRole("searchbox", { name: "搜索错题" });
 await reviewSearch.fill("积分");
 await reviewPage.waitForURL((url) => url.hash.includes("q="));
 check(await reviewSearch.evaluate((input) => input === document.activeElement),

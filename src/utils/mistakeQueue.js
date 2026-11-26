@@ -72,9 +72,9 @@ export function hasActiveMistakeFilters(filters = {}) {
 /**
  * @param {Array} mistakes 全量错题
  * @param {object} filters readMistakeFilters() 的返回值
- * @param {(id:string)=>string} subjectName 科目名解析函数
+ * @param {string} today 判断是否到期的本地日期
  */
-export function filterAndSortMistakes(mistakes, filters, subjectName = () => "", today = localDateKey(new Date())) {
+export function filterAndSortMistakes(mistakes, filters, today = localDateKey(new Date())) {
   const keyword = normalizeSearch(filters.keyword);
   const list = mistakes.filter((item) => {
     return (
@@ -83,9 +83,7 @@ export function filterAndSortMistakes(mistakes, filters, subjectName = () => "",
       (!filters.knowledgePoint || (item.knowledgePoint || "") === filters.knowledgePoint) &&
       (!filters.status || (item.status || "待复盘") === filters.status) &&
       (!filters.difficulty || (item.difficulty || "") === filters.difficulty) &&
-      (!keyword || normalizeSearch(
-        [item.title, item.knowledgePoint, item.analysis, item.questionText, subjectName(item.subjectId)].join(" ")
-      ).includes(keyword))
+      (!keyword || normalizeSearch(item.title).includes(keyword))
     );
   });
 

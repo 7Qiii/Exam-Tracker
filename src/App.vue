@@ -130,34 +130,31 @@ const syncStateTitle = computed(() => {
   if (store.lastSyncedAt) return `${store.deviceName} · ${store.autoSyncState} · 最后同步：${new Date(store.lastSyncedAt).toLocaleString("zh-CN")}`;
   return store.user ? "快速上传本地待同步数据" : "登录后开启多设备同步";
 });
+const searchKeyword = computed(() => normalizeSearch(globalSearch.value));
 const globalSearchResults = computed(() => {
-  const keyword = normalizeSearch(globalSearch.value);
+  const keyword = searchKeyword.value;
   if (!keyword) return [];
   const results = [];
   for (const record of store.records) {
-    const subject = store.subjectName(record.subjectId);
     const title = recordTitle(record);
-    const haystack = normalizeSearch([title, record.paperName, record.note, subject, record.score, record.fullScore, record.date].join(" "));
-    if (!haystack.includes(keyword)) continue;
+    if (!normalizeSearch(title).includes(keyword)) continue;
     results.push({
       id: `record-${record.id}`,
       type: "成绩",
       title,
-      meta: `${subject} · ${record.score}/${record.fullScore}`,
+      meta: `${store.subjectName(record.subjectId)} · ${record.score}/${record.fullScore}`,
       to: `/records/${record.id}`
     });
     if (results.length === 4) break;
   }
   const limit = Math.min(results.length + 4, 6);
   for (const mistake of store.mistakes) {
-    const subject = store.subjectName(mistake.subjectId);
-    const haystack = normalizeSearch([mistake.title, mistake.knowledgePoint, mistake.analysis, subject].join(" "));
-    if (!haystack.includes(keyword)) continue;
+    if (!normalizeSearch(mistake.title).includes(keyword)) continue;
     results.push({
       id: `mistake-${mistake.id}`,
       type: "错题",
       title: mistake.title,
-      meta: `${subject} · ${mistake.knowledgePoint || "未分类"}`,
+      meta: `${store.subjectName(mistake.subjectId)} · ${mistake.knowledgePoint || "未分类"}`,
       to: `/mistakes/${mistake.id}`
     });
     if (results.length === limit) break;
@@ -573,13 +570,13 @@ onBeforeUnmount(() => {
               v-model="globalSearch"
               type="search"
               aria-label="搜索成绩和错题"
-              placeholder="搜索成绩、错题或知识点"
+              placeholder="搜索成绩名称或错题标题"
               aria-keyshortcuts="Control+K Meta+K"
               @focus="isGlobalSearchOpen = true"
               @input="isGlobalSearchOpen = true"
             />
             <kbd class="search-keys" aria-hidden="true">{{ searchKeys }}</kbd>
-            <div v-if="isGlobalSearchOpen && globalSearch" class="global-search-popover">
+            <div v-if="isGlobalSearchOpen && searchKeyword" class="global-search-popover">
               <!-- @mousedown.prevent 保住输入框的焦点（鼠标路径），
                    @click 让键盘 Enter 也能打开（焦点在按钮上时浏览器发的是 click） -->
               <button

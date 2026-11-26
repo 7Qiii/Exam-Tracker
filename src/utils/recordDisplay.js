@@ -55,9 +55,9 @@ export function recordVariantLabel(record) {
   return "未分类";
 }
 
-/** 搜索用：去掉所有空白再转小写，「张宇 八套卷」也能被「张宇八套卷」搜到 */
+/** 名称搜索忽略首尾空白和英文大小写，保留名称内部的空格和标点。 */
 export function normalizeSearch(value) {
-  return String(value ?? "").trim().toLowerCase().replace(/\s+/g, "");
+  return String(value ?? "").trim().toLowerCase();
 }
 
 /**
