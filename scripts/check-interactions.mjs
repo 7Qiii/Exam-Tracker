@@ -406,6 +406,7 @@ console.log("\n英语阅读的分篇对错");
   await page.locator(".reading-part input").first().click();
   await page.keyboard.type("3", { delay: 60 });
   await page.waitForTimeout(250);
+  check((await boxes())[0] === "3", "编辑已有阅读格时直接替换原数字", "输入 3 未替换已填的 5");
   await page.locator('button:has-text("关闭")').first().click();
   await page.waitForTimeout(900);
   check(

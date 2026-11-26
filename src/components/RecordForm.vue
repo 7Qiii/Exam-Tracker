@@ -212,7 +212,8 @@ function setReadingPart(index, raw) {
 }
 
 function onReadingInput(event, index) {
-  const value = setReadingPart(index, event.target.value);
+  const typedDigit = event.inputType === "insertText" && /^\d$/.test(event.data || "");
+  const value = setReadingPart(index, typedDigit ? event.data : event.target.value);
   // 输入框里可能还留着被我们丢掉的字符（比如打了 9），显式同步回去，
   // 否则要等下一次渲染，中间会闪一下。
   event.target.value = value;
@@ -518,7 +519,6 @@ function normalizePaperVariant(value, paperName = "") {
               :value="part"
               type="text"
               inputmode="numeric"
-              maxlength="1"
               autocomplete="off"
               :aria-label="`阅读第 ${index + 1} 篇答对数（0-${READING_PART_FULL}）`"
               @input="onReadingInput($event, index)"
